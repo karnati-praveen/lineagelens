@@ -29,7 +29,7 @@ Follow-ups (documented, not built here):
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 
 ADAPTER_CONTRACT_VERSION = "1.0"
 
