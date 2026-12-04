@@ -298,7 +298,8 @@
     "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --minify",
     "watch": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap --watch",
     "package": "vsce package",
-    "test": "jest"
+    "test": "jest",
+    "bench": "node bench/run.js"
   },
   "dependencies": {
     "minimatch": "^9.0.4"
