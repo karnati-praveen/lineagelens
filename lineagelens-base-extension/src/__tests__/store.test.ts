@@ -107,6 +107,53 @@ test('persists to disk and reloads on new instance', async () => {
   expect(store2.getById(rec.id)?.fileName).toBe('p.ts');
 });
 
+test('a torn trailing delta line keeps every readable capture and leaves a backup', async () => {
+  const ctx = makeContext();
+  const store = new CaptureStore(ctx);
+  const a = store.add({ filePath: '/a.ts', fileName: 'a.ts', language: 'typescript', insertedCode: 'first', linesAdded: 4, workspaceFolder: null });
+  await store.flush();
+  const b = store.add({ filePath: '/b.ts', fileName: 'b.ts', language: 'typescript', insertedCode: 'second', linesAdded: 4, workspaceFolder: null });
+  await store.flush();
+
+  // Simulate the process being killed mid-append.
+  fs.appendFileSync(path.join(tmpDir, 'captures.delta'), '{"id":"torn","insertedCo');
+
+  const store2 = new CaptureStore(ctx);
+  expect(store2.getById(a.id)).toBeDefined();
+  expect(store2.getById(b.id)).toBeDefined();
+  expect(fs.readdirSync(tmpDir).some(f => f.startsWith('captures.json.corrupt-'))).toBe(false);
+  expect(fs.readdirSync(tmpDir).some(f => f.startsWith('captures.delta.damaged-'))).toBe(true);
+  await store2.flush();
+});
+
+test('delta records already in the snapshot are not replayed twice', async () => {
+  const ctx = makeContext();
+  const store = new CaptureStore(ctx);
+  store.add({ filePath: '/a.ts', fileName: 'a.ts', language: 'typescript', insertedCode: 'first', linesAdded: 4, workspaceFolder: null });
+  await store.flush();
+  store.add({ filePath: '/b.ts', fileName: 'b.ts', language: 'typescript', insertedCode: 'second', linesAdded: 4, workspaceFolder: null });
+  await store.flush();
+  const deltaPath = path.join(tmpDir, 'captures.delta');
+  const delta = fs.readFileSync(deltaPath, 'utf-8');
+
+  // remove() forces a full snapshot (which now contains b) and unlinks the
+  // journal. Putting the old journal back recreates the state a crash between
+  // the snapshot rename and the journal unlink leaves behind.
+  const store2 = new CaptureStore(ctx);
+  const a = store2.getAll().find(r => r.fileName === 'a.ts')!;
+  store2.remove(a.id);
+  await store2.flush();
+  const ids = store2.getAll().map(r => r.id);
+  expect(fs.existsSync(deltaPath)).toBe(false);
+  fs.writeFileSync(deltaPath, delta);
+
+  const store3 = new CaptureStore(ctx);
+  const loaded = store3.getAll().map(r => r.id);
+  expect(new Set(loaded).size).toBe(loaded.length);
+  for (const id of ids) { expect(loaded).toContain(id); }
+  await store3.flush();
+});
+
 test('enforces maxCaptures (default 1000)', () => {
   const store = new CaptureStore(makeContext());
   for (let i = 0; i < 1005; i++) {

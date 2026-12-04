@@ -242,25 +242,46 @@ export class CaptureStore {
       if (fs.existsSync(this.deltaPath)) {
         const deltaRaw = fs.readFileSync(this.deltaPath, 'utf-8');
         let deltaEntries = 0;
+        let deltaDamaged = false;
+        // Ids already present (from the snapshot) are skipped: a crash between
+        // the snapshot rename and the delta unlink would otherwise replay them.
+        const seenIds = new Set(this.records.map(r => r.id));
         for (const line of deltaRaw.split('\n')) {
           const trimmed = line.trim();
           if (!trimmed) { continue; }
-          const res = this._parseStoredPayload(trimmed);
+          let res: { parsed: unknown; wasEncrypted: boolean };
+          try {
+            res = this._parseStoredPayload(trimmed);
+          } catch {
+            // A torn line (process killed mid-append) or an undecryptable one
+            // must not cost the whole store: keep every readable record, keep
+            // the raw journal as a backup, and rewrite a clean snapshot.
+            deltaDamaged = true;
+            continue;
+          }
           if (!res.wasEncrypted) { wasEncrypted = false; }
           const items = Array.isArray(res.parsed) ? (res.parsed as CaptureRecord[]) : [res.parsed as CaptureRecord];
           for (const item of items) {
+            if (!item || typeof item !== 'object' || seenIds.has(item.id)) { continue; }
+            seenIds.add(item.id);
             this.records.unshift(backfillRecord(item));
             deltaEntries++;
           }
         }
         this._deltaCount = deltaEntries;
+        if (deltaDamaged) {
+          try {
+            fs.copyFileSync(this.deltaPath, `${this.deltaPath}.damaged-${Date.now()}.bak`);
+          } catch { /* best effort */ }
+          this._needsFullRewrite = true;
+        }
       }
 
       this._rebuildIndexes();
       // Seal any records that predate the evidence chain (one-time on upgrade).
       const sealed = sealMissing(this.records);
       // Persist if we migrated plaintext→encrypted and/or sealed the chain.
-      if ((hasBase && !wasEncrypted && this.key) || sealed) {
+      if ((hasBase && !wasEncrypted && this.key) || sealed || this._needsFullRewrite) {
         this._needsFullRewrite = true;
         this.save();
       }
