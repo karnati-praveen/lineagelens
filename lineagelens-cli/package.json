@@ -2,7 +2,13 @@
   "name": "lineagelens-cli",
   "version": "0.1.0",
   "description": "CLI to manage LineageLens Plus and Max backends — AI code provenance for your team.",
-  "keywords": ["ai", "provenance", "code-intelligence", "ai-governance", "lineagelens"],
+  "keywords": [
+    "ai",
+    "provenance",
+    "code-intelligence",
+    "ai-governance",
+    "lineagelens"
+  ],
   "license": "MIT",
   "author": "Karnati Praveen <karnatipraveen17@gmail.com>",
   "homepage": "https://lineage-website.vercel.app",
@@ -29,5 +35,8 @@
   },
   "dependencies": {
     "commander": "^12.1.0"
+  },
+  "devDependencies": {
+    "fast-check": "^4.11.0"
   }
 }
