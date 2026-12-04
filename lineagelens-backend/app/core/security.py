@@ -61,12 +61,98 @@ class TokenExpiredError(AuthError):
     pass
 
 
+# Throttle for ApiKey.last_used_at writes: persisting it on every request turned
+# each authenticated call into a write transaction.
+_API_KEY_TOUCH_INTERVAL = timedelta(seconds=60)
+
+
+async def load_active_api_key(
+    session: AsyncSession,
+    raw_key: str,
+    *,
+    any_of_scopes: set[str] | frozenset[str] | None = None,
+    allow_empty_scopes: bool = False,
+):
+    """Resolve and validate a static ``llk_`` API key (single implementation).
+
+    Rejects unknown/revoked/expired keys, keys without any of ``any_of_scopes``
+    (when given), keys with no scopes at all (unless ``allow_empty_scopes``, used
+    by the scope-less ``X-API-Key`` CI gates which never required one), and keys
+    whose owning user is missing or deactivated — deactivating a user must also
+    kill the keys they minted.
+    """
+    from app.db.models import ApiKey, UserAccount  # local import: avoid circular dependency
+
+    key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
+    result = await session.execute(select(ApiKey).where(ApiKey.key_hash == key_hash))
+    ak = result.scalar_one_or_none()
+    if ak is None or not ak.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or revoked API key.")
+    now = datetime.now(UTC)
+    if ak.expires_at is not None:
+        expires_at = ak.expires_at if ak.expires_at.tzinfo else ak.expires_at.replace(tzinfo=UTC)
+        if expires_at <= now:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API key has expired.")
+    key_scopes = set(ak.scopes or [])
+    if not key_scopes and not allow_empty_scopes:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API key has no assigned scopes.")
+    if any_of_scopes is not None and not key_scopes.intersection(any_of_scopes):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="API key is missing a required scope: " + " or ".join(sorted(any_of_scopes)) + ".",
+        )
+    try:
+        owner_id = PyUUID(str(ak.user_id))
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API key owner is invalid.")
+    owner_active = await session.scalar(select(UserAccount.is_active).where(UserAccount.id == owner_id))
+    if not owner_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API key owner is inactive.")
+
+    last_used = ak.last_used_at
+    if last_used is not None and last_used.tzinfo is None:
+        last_used = last_used.replace(tzinfo=UTC)
+    if last_used is None or now - last_used >= _API_KEY_TOUCH_INTERVAL:
+        ak.last_used_at = now
+        await session.commit()
+    return ak
+
+
+def api_key_header_auth(*any_of_scopes: str):
+    """Dependency factory for CI callers authenticating with ``X-API-Key``.
+
+    Returns ``(workspace_id, user_id)``. Replaces the copies that lived in
+    routes/github.py and routes/human_review.py.
+    """
+    from fastapi import Header
+
+    # No scopes named => scope-less CI gate (legacy contract: any active key of an
+    # active user). Naming scopes makes them mandatory.
+    required = frozenset(any_of_scopes) or None
+
+    async def _dep(
+        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+        session: AsyncSession = Depends(get_db_session),
+    ) -> tuple[str, str]:
+        if not x_api_key:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="X-API-Key header required for CI/CD authentication.",
+            )
+        ak = await load_active_api_key(
+            session, x_api_key, any_of_scopes=required, allow_empty_scopes=required is None
+        )
+        return ak.workspace_id, ak.user_id
+
+    return _dep
+
+
 async def get_current_auth_context(
     token: str | None = Depends(oauth2_scheme),
     settings: Settings = Depends(get_settings),
     session: AsyncSession = Depends(get_db_session),
 ) -> AuthContext:
-    from app.db.models import ApiKey, UserAccount  # local import to avoid circular dependency at module load
+    from app.db.models import UserAccount  # local import to avoid circular dependency at module load
 
     if token is None or token.strip() == "":
         raise HTTPException(
@@ -79,31 +165,11 @@ async def get_current_auth_context(
     # Static API keys (llk_...) minted via /api-keys or pairing codes authenticate
     # as their owning user with the key's scopes. Same required-scope rule as JWTs.
     if token.startswith("llk_"):
-        key_hash = hashlib.sha256(token.encode()).hexdigest()
-        result = await session.execute(select(ApiKey).where(ApiKey.key_hash == key_hash))
-        ak = result.scalar_one_or_none()
-        if ak is None or not ak.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or revoked API key.",
-            )
-        if ak.expires_at is not None and ak.expires_at <= datetime.now(UTC):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="API key has expired.",
-            )
-        key_scopes = set(ak.scopes or [])
-        if not key_scopes:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="API key has no assigned scopes.",
-            )
-        ak.last_used_at = datetime.now(UTC)
-        await session.commit()
+        ak = await load_active_api_key(session, token)
         return AuthContext(
             subject=ak.user_id,
             workspace_id=ak.workspace_id,
-            scopes=key_scopes,
+            scopes=set(ak.scopes or []),
             token_type="api_key",
             token_payload={},
         )
