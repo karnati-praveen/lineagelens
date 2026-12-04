@@ -25,7 +25,7 @@ from app.core.security import (
 )
 from app.db.models import ProvenanceRecord, UserAccount
 from app.db.session import get_db_session
-from app.schemas.agent_trace import AgentTraceRecord, SCHEMA_VERSION
+from app.schemas.agent_trace import SCHEMA_VERSION
 from app.services.agent_trace_service import record_to_agent_trace
 from app.services.export_service import cleanup_old_jobs, deserialize_job, new_job, run_export_job, serialize_job
 from app.services.provenance_service import build_workspace_record_filters, serialize_provenance_record
@@ -364,6 +364,28 @@ async def download_export_job(
 # ── Agent Trace export ─────────────────────────────────────────────────────────
 
 
+def _trace_tool_names(trace) -> set[str]:
+    """Lower-cased tool identifiers of an AgentTraceDocument.
+
+    ``trace.tool`` is None when the capture had no tool name, and the adapter
+    lives in ``metadata["lineagelens.tool"]`` (the spec's tool object is slim).
+    """
+    names: set[str] = set()
+    if trace.tool is not None and trace.tool.name:
+        names.add(trace.tool.name.lower())
+    rich = (trace.metadata or {}).get("lineagelens.tool") or {}
+    adapter = rich.get("adapter") if isinstance(rich, dict) else None
+    if isinstance(adapter, str) and adapter:
+        names.add(adapter.lower())
+    return names
+
+
+def _trace_confidence(trace) -> float:
+    conf = (trace.metadata or {}).get("lineagelens.confidence") or {}
+    score = conf.get("score") if isinstance(conf, dict) else None
+    return float(score) if isinstance(score, (int, float)) else 0.0
+
+
 @router.get("/export/agent-trace", response_model=None)
 async def export_agent_trace(
     session: Annotated[AsyncSession, Depends(get_db_session)],
@@ -414,9 +436,9 @@ async def export_agent_trace(
     # Optional post-filter by tool name / confidence (can't do in SQL easily)
     if tool_name:
         tl = tool_name.lower()
-        traces = [t for t in traces if (t.tool.name or "").lower() == tl or (t.tool.adapter or "").lower() == tl]
+        traces = [t for t in traces if _trace_tool_names(t) & {tl}]
     if min_confidence is not None:
-        traces = [t for t in traces if (t.confidence.score or 0.0) >= min_confidence]
+        traces = [t for t in traces if _trace_confidence(t) >= min_confidence]
 
     record_count = len(traces)
 

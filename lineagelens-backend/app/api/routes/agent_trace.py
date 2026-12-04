@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import AuthContext, get_current_auth_context, require_role
 from app.db.models import ProvenanceRecord
 from app.db.session import get_db_session
-from app.schemas.agent_trace import AgentTraceDocument, SPEC_VERSION, SCHEMA_VERSION
+from app.schemas.agent_trace import AgentTraceDocument, SPEC_VERSION
 from app.services.agent_trace_service import agent_trace_to_provenance_payload, compute_import_hash
 
 logger = logging.getLogger(__name__)
@@ -172,8 +172,6 @@ async def import_agent_trace(
                 # Build a per-(file, conversation) view of the document for the
                 # payload builder.  We temporarily narrow doc.files so that
                 # agent_trace_to_provenance_payload reads the right file/conv.
-                from dataclasses import replace as _dc_replace
-                from copy import copy as _copy
                 narrow = AgentTraceDocument(
                     version=doc.version,
                     id=rec_uuid_str,
@@ -206,7 +204,6 @@ async def import_agent_trace(
 
                 contributor = conv.contributor
                 model_name = contributor.model_id if contributor else None
-                first_range = conv.ranges[0] if conv.ranges else None
 
                 ll_meta = doc.metadata or {}
                 inserted_code = ll_meta.get("lineagelens.insertedCodePreview") or "[imported]"
