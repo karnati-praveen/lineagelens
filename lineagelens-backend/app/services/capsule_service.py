@@ -42,7 +42,7 @@ import uuid as uuid_pkg
 from sqlalchemy import and_, asc, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.attestation import load_registry_from_db, sign_attestation
+from app.core.attestation import KeyRecord, load_registry_from_db, sign_detached
 from app.core.evidence import classify_record_claims
 from app.db.models import Policy, ProvenanceRecord
 from app.schemas.capsule import CAPSULE_SCHEMA_VERSION, SUPPORTED_CAPSULE_VARIANTS
@@ -156,7 +156,18 @@ async def _alembic_head(session: AsyncSession) -> str | None:
         return None
 
 
-def _lifecycle_event_to_dict(event) -> dict:
+def _lifecycle_event_to_dict(event, registry: dict[str, KeyRecord] | None = None) -> dict:
+    """Serialise a lifecycle event for the capsule.
+
+    ``statement`` (the exact signed document) travels with the event so the
+    standalone verifier can check the Ed25519 signature and the record binding
+    itself. ``signatureValid`` is only the *backend's* opinion, kept for human
+    readers — the verifier never trusts it.
+    """
+    try:
+        statement = json.loads(event.statement_json)
+    except (TypeError, ValueError):
+        statement = None
     return {
         "recordUuid": event.record_uuid,
         "eventType": event.event_type,
@@ -164,9 +175,10 @@ def _lifecycle_event_to_dict(event) -> dict:
         "policyRef": event.policy_ref,
         "authorizedBy": event.authorized_by,
         "contentCommitment": event.content_commitment,
+        "statement": statement,
         "signature": event.signature,
         "publicKeyId": event.public_key_id,
-        "signatureValid": record_lifecycle_service.verify_event_signature(event),
+        "signatureValid": record_lifecycle_service.verify_event_signature(event, registry=registry),
         "createdAt": event.created_at.isoformat() if event.created_at else None,
     }
 
@@ -338,7 +350,7 @@ async def build_capsule(
         "recordChain": [_record_chain_entry(r) for r in records],
         "claims": claims,
         "policyVersions": policy_versions,
-        "lifecycleEvents": [_lifecycle_event_to_dict(e) for e in lifecycle_events],
+        "lifecycleEvents": [_lifecycle_event_to_dict(e, key_registry) for e in lifecycle_events],
         "outcomeEvents": outcome_events,
         "recallEvents": recall_events,
         "reviewEvents": review_events,
@@ -357,7 +369,13 @@ async def build_capsule(
         "slsaProvenanceRef": os.environ.get("LINEAGELENS_RELEASE_ATTESTATION_URL"),
     }
 
-    signed = sign_attestation(capsule_doc)
+    # Sign what the verifier will actually see. json.dumps(sort_keys=True) of an
+    # in-memory dict is NOT stable under a JSON round-trip when keys are not all
+    # str (int keys sort numerically before being stringified, "10" < "9"
+    # after), so canonicalise through one round-trip first.
+    capsule_doc = json.loads(json.dumps(capsule_doc, default=str))
+    canonical_bytes = json.dumps(capsule_doc, sort_keys=True, default=str).encode()
+    signature_hex, signing_key_id = sign_detached(canonical_bytes)
 
     manifest_entries: list[CapsuleManifestEntry] = []
     buf = BytesIO()
@@ -376,8 +394,8 @@ async def build_capsule(
         sig_bytes = json.dumps(
             {
                 "algorithm": "ed25519",
-                "signature": signed.signature,
-                "publicKeyId": signed.public_key_id,
+                "signature": signature_hex,
+                "publicKeyId": signing_key_id,
             },
             sort_keys=True,
             indent=2,
@@ -407,7 +425,7 @@ async def build_capsule(
         capsule_bytes=capsule_zip_bytes,
         capsule_digest=capsule_digest(capsule_zip_bytes),
         manifest=manifest_doc,
-        signature=signed.signature,
-        public_key_id=signed.public_key_id,
+        signature=signature_hex,
+        public_key_id=signing_key_id,
         record_count=len(records),
     )

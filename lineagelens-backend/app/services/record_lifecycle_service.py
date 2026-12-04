@@ -27,10 +27,11 @@ from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.attestation import (
+    KeyRecord,
     SignedAttestation,
     build_attestation,
     sign_attestation,
-    verify_attestation,
+    verify_attestation_detailed,
 )
 from app.db.models import ProvenanceRecord, RecordLifecycleEvent, RecordEncryptionKey
 from app.services.integrity_service import (
@@ -180,18 +181,30 @@ async def get_latest_event(
     return result.scalar_one_or_none()
 
 
-def verify_event_signature(event: RecordLifecycleEvent) -> bool:
-    """Verify the Ed25519 signature on a lifecycle event. Never raises."""
+def verify_event_signature(
+    event: RecordLifecycleEvent,
+    *,
+    registry: dict[str, KeyRecord] | None = None,
+) -> bool:
+    """Verify the Ed25519 signature on a lifecycle event. Never raises.
+
+    Pass ``registry`` (``await load_registry_from_db(session)``) so a key revoked
+    in the DB registry is honoured; without it only the env registry applies.
+    The key's trust is evaluated at the statement's own ``issued_at``.
+    """
     try:
         statement = json.loads(event.statement_json)
     except (TypeError, ValueError):
         return False
-    return verify_attestation(
-        SignedAttestation(
-            statement=statement,
-            signature=event.signature,
-            public_key_id=event.public_key_id,
-        )
+    return bool(
+        verify_attestation_detailed(
+            SignedAttestation(
+                statement=statement,
+                signature=event.signature,
+                public_key_id=event.public_key_id,
+            ),
+            registry_override=registry,
+        )["valid"]
     )
 
 
@@ -219,14 +232,52 @@ async def list_events_for_workspace(
 
 
 def commitment_matches_record(event: RecordLifecycleEvent, record: ProvenanceRecord) -> bool:
-    """Confirm the event's committed digests match the record's stored commitments.
+    """Confirm the event's committed digests equal the record's stored commitments.
 
     Guards against a DBA swapping the commitment columns after the fact: the
-    signed event froze the digests, so they must still agree.
+    signed event froze the digests, so they must still agree. Equality is
+    strict — a record whose commitment was nulled no longer "matches" (the old
+    check skipped the comparison whenever the record column was NULL, which let
+    a forged tombstone through).
     """
     commitment = event.content_commitment or {}
-    if record.prompt_sha256 is not None and commitment.get("prompt_sha256") != record.prompt_sha256:
+    return (
+        commitment.get("prompt_sha256") == record.prompt_sha256
+        and commitment.get("content_sha256") == record.content_sha256
+    )
+
+
+def event_binds_record(event: RecordLifecycleEvent, record: ProvenanceRecord, expected_type: str) -> bool:
+    """True iff the event's *signed statement* is about exactly this record.
+
+    The row columns of an event (``record_uuid``, ``content_commitment``,
+    ``prev_hash``) are NOT covered by the signature; only ``statement_json`` is.
+    Without this check a genuine event can be cloned and relabelled for any other
+    record (a forged tombstone needs no signing key). Everything is therefore
+    compared against the signed statement:
+
+      subject.id == record uuid, workspace, prev_hash == record.record_hash,
+      claims.event_type == expected, claims.commitment == the event's commitment
+      column == the record's stored commitments.
+    """
+    try:
+        statement = json.loads(event.statement_json)
+        subject = statement.get("subject") or {}
+        claims = statement.get("claims") or {}
+        signed_commitment = claims.get("commitment") or {}
+        column_commitment = event.content_commitment or {}
+        return (
+            subject.get("id") == str(record.uuid)
+            and event.record_uuid == str(record.uuid)
+            and statement.get("workspace_id") == record.workspace_id
+            and event.workspace_id == record.workspace_id
+            and statement.get("prev_hash") == (record.record_hash or "")
+            and claims.get("event_type") == expected_type
+            and event.event_type == expected_type
+            and signed_commitment.get("prompt_sha256") == column_commitment.get("prompt_sha256")
+            and signed_commitment.get("content_sha256") == column_commitment.get("content_sha256")
+            and signed_commitment.get("prompt_sha256") == record.prompt_sha256
+            and signed_commitment.get("content_sha256") == record.content_sha256
+        )
+    except (AttributeError, TypeError, ValueError):
         return False
-    if record.content_sha256 is not None and commitment.get("content_sha256") != record.content_sha256:
-        return False
-    return True

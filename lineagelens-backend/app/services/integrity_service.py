@@ -4,7 +4,8 @@ import hashlib
 import hmac
 import json
 import os
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Callable, Sequence
 
 
 def compute_prompt_sha256(prompt_messages: Any) -> str | None:
@@ -33,7 +34,9 @@ def compute_content_sha256(inserted_code: str | None) -> str | None:
     """
     if inserted_code is None:
         return None
-    return hashlib.sha256(inserted_code.encode()).hexdigest()
+    # "surrogatepass": a lone UTF-16 surrogate (legal in a Python str, e.g. from
+    # JSON "\ud83d") made .encode() raise and 500 the whole ingest.
+    return hashlib.sha256(inserted_code.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def compute_record_hash(
@@ -101,3 +104,147 @@ def verify_aibom_signature(payload_json: str, signature: str) -> bool:
     key = _derive_hmac_key()
     expected = hmac.new(key, payload_json.encode(), hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, signature)
+
+
+# ── Pure chain verification (shared by /integrity/verify, proofs and bench) ──
+#
+# The route used to interleave SQL, audit logging and the verification logic,
+# so the logic could be neither tested in isolation nor proved. It now lives
+# here as a pure function over plain rows. `hash_fn` is injectable so the proofs
+# can run the *real* control flow against an abstract (free-term) hash.
+
+BREAK_LIFECYCLE = "lifecycle_invalid"
+BREAK_PROMPT_COMMITMENT = "prompt_commitment_mismatch"
+BREAK_HASH = "hash_mismatch"
+BREAK_LINK = "chain_break"
+
+
+@dataclass(frozen=True, slots=True)
+class ChainRow:
+    """The columns /integrity/verify needs — nothing else is ever loaded."""
+
+    uuid: str
+    workspace_id: str
+    file_path: str
+    inserted_code: str | None
+    model_name: str | None
+    prompt_sha256: str | None
+    prompt_messages: Any
+    timestamp_iso: str
+    prev_hash: str | None
+    record_hash: str | None
+    lifecycle_state: str = "active"  # active | redacted | deleted
+
+
+@dataclass(frozen=True, slots=True)
+class ChainVerdict:
+    ok: bool
+    records_checked: int
+    first_break_index: int | None
+    first_break_uuid: str | None
+    reason: str | None  # one of BREAK_*
+    states: dict
+    detail: dict
+
+
+def verify_chain_rows(
+    rows: Sequence[ChainRow],
+    lifecycle_valid: Callable[[ChainRow], bool],
+    *,
+    hash_fn: Callable[..., str] = compute_record_hash,
+    genesis_prev: str | None = None,
+) -> ChainVerdict:
+    """Walk ``rows`` (already in chain order) and return the FIRST break.
+
+    Per-row checks, in this order — the first failing check ends the walk:
+      1. scrubbed rows (redacted/deleted): ``lifecycle_valid(row)`` must hold;
+      2. active rows: a retained plaintext prompt must still match its stored
+         commitment;
+      3. active AND redacted rows: the recomputed chain hash must equal
+         ``record_hash`` (redaction keeps inserted_code + the committed prompt
+         digest, so the hash stays derivable; only a *deleted* row — whose
+         inserted_code is gone — relies on the signed event binding
+         ``record_hash`` instead);
+      4. ``prev_hash`` must equal the previous row's ``record_hash``.
+    """
+    states = {"active": 0, "validly_redacted": 0, "validly_deleted": 0}
+    prev = genesis_prev
+
+    def _break(index: int, row: ChainRow, reason: str, **detail) -> ChainVerdict:
+        return ChainVerdict(False, index + 1, index, row.uuid, reason, states, detail)
+
+    for i, row in enumerate(rows):
+        state = row.lifecycle_state or "active"
+        scrubbed = state in ("redacted", "deleted")
+
+        if scrubbed:
+            if not lifecycle_valid(row):
+                return _break(i, row, BREAK_LIFECYCLE, lifecycle_state=state)
+        else:
+            recomputed_prompt = compute_prompt_sha256(row.prompt_messages)
+            if (
+                row.prompt_messages is not None
+                and row.prompt_sha256 is not None
+                and recomputed_prompt != row.prompt_sha256
+            ):
+                return _break(
+                    i,
+                    row,
+                    BREAK_PROMPT_COMMITMENT,
+                    expected_prompt_sha256=row.prompt_sha256,
+                    recomputed_prompt_sha256=recomputed_prompt,
+                )
+
+        if state != "deleted":
+            prompt_sha = row.prompt_sha256 or (None if scrubbed else compute_prompt_sha256(row.prompt_messages))
+            expected = hash_fn(
+                record_uuid=row.uuid,
+                workspace_id=row.workspace_id,
+                file_path=row.file_path,
+                inserted_code=row.inserted_code,
+                model_name=row.model_name,
+                prompt_sha256=prompt_sha,
+                timestamp_iso=row.timestamp_iso,
+                prev_hash=prev,
+            )
+            if expected != row.record_hash:
+                return _break(i, row, BREAK_HASH, expected_hash=expected, stored_hash=row.record_hash)
+
+        if row.prev_hash != prev:
+            return _break(i, row, BREAK_LINK, expected_prev=prev, stored_prev=row.prev_hash)
+
+        states["validly_deleted" if state == "deleted" else "validly_redacted" if state == "redacted" else "active"] += 1
+        prev = row.record_hash
+
+    return ChainVerdict(True, len(rows), None, None, None, states, {})
+
+
+# ── Concurrency: serialising chain appends ───────────────────────────────────
+
+def chain_lock_key(workspace_id: str) -> int:
+    """Stable signed-64-bit advisory-lock key for a workspace's chain."""
+    digest = hashlib.sha256(f"lineagelens-chain:{workspace_id}".encode()).digest()
+    return int.from_bytes(digest[:8], "big", signed=True)
+
+
+async def acquire_chain_lock(session, workspace_id: str) -> bool:
+    """Serialise hash-chain appends for ``workspace_id`` until the transaction ends.
+
+    Postgres: ``pg_advisory_xact_lock`` on a per-workspace key. Call it BEFORE
+    the new record's INSERT so that id order == lock order == commit order (see
+    tests/proofs/PROOFS.md, "concurrent ingest"): locking the *previous row*
+    (SELECT ... FOR UPDATE) does not stop two READ COMMITTED writers from both
+    reading the same tail and forking the chain.
+
+    SQLite (Lite mode): a no-op returning False — SQLite has a single writer
+    and the INSERT already holds the database write lock until commit, so
+    appends are serialised for free.
+    """
+    bind = session.get_bind() if hasattr(session, "get_bind") else None
+    dialect = getattr(getattr(bind, "dialect", None), "name", "")
+    if dialect != "postgresql":
+        return False
+    from sqlalchemy import text
+
+    await session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": chain_lock_key(workspace_id)})
+    return True

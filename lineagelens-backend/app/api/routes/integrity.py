@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
@@ -16,18 +17,86 @@ from app.core.security import (
     ensure_workspace_scope,
     get_current_auth_context,
 )
-from app.db.models import ProvenanceRecord
+from app.core.attestation import load_registry_from_db
+from app.db.models import ProvenanceRecord, RecordLifecycleEvent
 from app.db.session import get_db_session
-from app.services.integrity_service import compute_prompt_sha256, compute_record_hash
-from app.services.record_lifecycle_service import (
-    commitment_matches_record,
-    get_latest_event,
-    verify_event_signature,
+from app.services.integrity_service import (
+    BREAK_HASH,
+    BREAK_LIFECYCLE,
+    BREAK_LINK,
+    BREAK_PROMPT_COMMITMENT,
+    ChainRow,
+    ChainVerdict,
+    verify_chain_rows,
 )
+from app.services.record_lifecycle_service import event_binds_record, verify_event_signature
 
 
 router = APIRouter(prefix="/integrity", tags=["integrity"])
 logger = logging.getLogger(__name__)
+
+_EVENT_CHUNK = 500
+
+
+def _message(verdict: ChainVerdict, row_uuid: str, lifecycle_state: str | None) -> str:
+    if verdict.reason == BREAK_LIFECYCLE:
+        expected_type = "deletion" if lifecycle_state == "deleted" else "redaction"
+        return (
+            f"Record {row_uuid} has scrubbed content but no valid signed "
+            f"{expected_type} event — possible tampering."
+        )
+    if verdict.reason == BREAK_PROMPT_COMMITMENT:
+        return (
+            f"Prompt commitment mismatch at record {row_uuid}: stored prompt_sha256 "
+            "does not match prompt_messages — record may have been tampered with."
+        )
+    if verdict.reason == BREAK_HASH:
+        return (
+            f"Hash mismatch at record {row_uuid}: stored hash does not match "
+            "recomputed value — record may have been tampered with."
+        )
+    return (
+        f"Chain break at record {row_uuid}: prev_hash does not link "
+        "to the preceding record."
+    )
+
+
+_AUDIT_ACTION = {
+    BREAK_LIFECYCLE: "integrity_verify_hash_break",
+    BREAK_PROMPT_COMMITMENT: "integrity_verify_hash_break",
+    BREAK_HASH: "integrity_verify_hash_break",
+    BREAK_LINK: "integrity_verify_chain_break",
+}
+
+
+def _audit_details(verdict: ChainVerdict) -> dict:
+    d = verdict.detail
+    if verdict.reason == BREAK_LIFECYCLE:
+        return {"lifecycle_state": d.get("lifecycle_state"), "reason": "missing_or_invalid_lifecycle_event"}
+    if verdict.reason == BREAK_PROMPT_COMMITMENT:
+        return {**d, "reason": "prompt_commitment_mismatch"}
+    if verdict.reason == BREAK_HASH:
+        return {"expected_hash": d.get("expected_hash"), "stored_hash": d.get("stored_hash")}
+    return {"expected_prev": d.get("expected_prev"), "stored_prev": d.get("stored_prev")}
+
+
+async def _latest_events(session: AsyncSession, workspace_id: str, uuids: list[str]) -> dict[str, RecordLifecycleEvent]:
+    """Latest lifecycle event per record uuid, fetched in chunked IN-queries
+    (one query per 500 scrubbed records instead of one per record)."""
+    latest: dict[str, RecordLifecycleEvent] = {}
+    for i in range(0, len(uuids), _EVENT_CHUNK):
+        chunk = uuids[i : i + _EVENT_CHUNK]
+        res = await session.execute(
+            select(RecordLifecycleEvent)
+            .where(
+                RecordLifecycleEvent.workspace_id == workspace_id,
+                RecordLifecycleEvent.record_uuid.in_(chunk),
+            )
+            .order_by(RecordLifecycleEvent.id.asc())
+        )
+        for ev in res.scalars().all():
+            latest[ev.record_uuid] = ev  # ascending id: the last write wins == latest
+    return latest
 
 
 @router.get("/verify", dependencies=[Depends(require_non_solo), Depends(require_plan("plus"))])
@@ -36,7 +105,7 @@ async def verify_chain(
     auth: Annotated[AuthContext, Depends(get_current_auth_context)],
     workspace_id: str = Query(...),
 ) -> dict:
-    """Walk the hash chain for a workspace and report any tampered records.
+    """Walk the hash chain for a workspace and report the FIRST tampered record.
 
     Only records that have a record_hash are verified — records written before
     the chain was enabled (Lite upgrades, pre-migration rows) are silently skipped.
@@ -45,20 +114,31 @@ async def verify_chain(
     """
     ensure_workspace_scope(auth, workspace_id)
 
+    # Only the columns verification reads — loading whole ORM rows (embeddings,
+    # provenance_payload, surrounding_context...) for 100k records is the cost.
+    P = ProvenanceRecord
     stmt = (
-        select(ProvenanceRecord)
-        .where(
-            and_(
-                ProvenanceRecord.workspace_id == workspace_id,
-                ProvenanceRecord.record_hash.is_not(None),
-            )
+        select(
+            P.uuid,
+            P.workspace_id,
+            P.file_path,
+            P.inserted_code,
+            P.model_name,
+            P.prompt_sha256,
+            P.content_sha256,
+            P.prompt_messages,
+            P.timestamp_iso,
+            P.prev_hash,
+            P.record_hash,
+            P.lifecycle_state,
         )
-        .order_by(asc(ProvenanceRecord.id))
+        .where(and_(P.workspace_id == workspace_id, P.record_hash.is_not(None)))
+        .order_by(asc(P.id))
     )
     result = await session.execute(stmt)
-    records = result.scalars().all()
+    db_rows = result.all()
 
-    if not records:
+    if not db_rows:
         return {
             "ok": True,
             "records_checked": 0,
@@ -70,138 +150,65 @@ async def verify_chain(
             ),
         }
 
-    records_checked = 0
-    prev_hash: str | None = None
-    states = {"active": 0, "validly_redacted": 0, "validly_deleted": 0}
+    rows = [
+        ChainRow(
+            uuid=str(r.uuid),
+            workspace_id=r.workspace_id,
+            file_path=r.file_path,
+            inserted_code=r.inserted_code,
+            model_name=r.model_name,
+            prompt_sha256=r.prompt_sha256,
+            prompt_messages=r.prompt_messages,
+            timestamp_iso=r.timestamp_iso.isoformat(),
+            prev_hash=r.prev_hash,
+            record_hash=r.record_hash,
+            lifecycle_state=r.lifecycle_state or "active",
+        )
+        for r in db_rows
+    ]
+    content_sha = {str(r.uuid): r.content_sha256 for r in db_rows}
 
-    for record in records:
-        records_checked += 1
-        lifecycle = record.lifecycle_state or "active"
+    scrubbed = [r.uuid for r in rows if r.lifecycle_state in ("redacted", "deleted")]
+    events = await _latest_events(session, workspace_id, scrubbed) if scrubbed else {}
+    registry = await load_registry_from_db(session) if scrubbed else None
 
-        if lifecycle in ("redacted", "deleted"):
-            # Content was scrubbed by a privacy operation. Trust requires a valid
-            # signed lifecycle event whose committed digests still match the
-            # record's stored commitments. Scrubbed content WITHOUT such an event
-            # is the real tamper signal (PART 2 #10 / #11).
-            event = await get_latest_event(session, workspace_id, str(record.uuid))
-            expected_type = "deletion" if lifecycle == "deleted" else "redaction"
-            valid = (
-                event is not None
-                and event.event_type == expected_type
-                and verify_event_signature(event)
-                and commitment_matches_record(event, record)
-            )
-            if not valid:
-                await log_audit_event(
-                    session,
-                    workspace_id=workspace_id,
-                    user_id=auth.subject,
-                    action="integrity_verify_hash_break",
-                    target_uuid=str(record.uuid),
-                    details={"lifecycle_state": lifecycle, "reason": "missing_or_invalid_lifecycle_event"},
-                )
-                return {
-                    "ok": False,
-                    "records_checked": records_checked,
-                    "first_break_uuid": str(record.uuid),
-                    "states": states,
-                    "chainState": ChainState.TAMPERED.value,
-                    "message": (
-                        f"Record {record.uuid} has scrubbed content but no valid signed "
-                        f"{expected_type} event — possible tampering."
-                    ),
-                }
-            states["validly_deleted" if lifecycle == "deleted" else "validly_redacted"] += 1
-        else:
-            # Active record: recompute the chain hash from its content. The
-            # plaintext prompt must still match its stored commitment; otherwise
-            # mutating prompt_messages in-place would leave record_hash unchanged.
-            recomputed_prompt_sha256 = compute_prompt_sha256(record.prompt_messages)
-            if (
-                record.prompt_messages is not None
-                and record.prompt_sha256 is not None
-                and recomputed_prompt_sha256 != record.prompt_sha256
-            ):
-                await log_audit_event(
-                    session,
-                    workspace_id=workspace_id,
-                    user_id=auth.subject,
-                    action="integrity_verify_hash_break",
-                    target_uuid=str(record.uuid),
-                    details={
-                        "expected_prompt_sha256": record.prompt_sha256,
-                        "recomputed_prompt_sha256": recomputed_prompt_sha256,
-                        "reason": "prompt_commitment_mismatch",
-                    },
-                )
-                return {
-                    "ok": False,
-                    "records_checked": records_checked,
-                    "first_break_uuid": str(record.uuid),
-                    "states": states,
-                    "chainState": ChainState.TAMPERED.value,
-                    "message": (
-                        f"Prompt commitment mismatch at record {record.uuid}: stored prompt_sha256 "
-                        "does not match prompt_messages — record may have been tampered with."
-                    ),
-                }
+    def _lifecycle_valid(row: ChainRow) -> bool:
+        event = events.get(row.uuid)
+        if event is None or not verify_event_signature(event, registry=registry):
+            return False
+        expected_type = "deletion" if row.lifecycle_state == "deleted" else "redaction"
+        record_view = SimpleNamespace(
+            uuid=row.uuid,
+            workspace_id=row.workspace_id,
+            record_hash=row.record_hash,
+            prompt_sha256=row.prompt_sha256,
+            content_sha256=content_sha[row.uuid],
+        )
+        return event_binds_record(event, record_view, expected_type)
 
-            prompt_sha256 = record.prompt_sha256 or recomputed_prompt_sha256
-            expected_hash = compute_record_hash(
-                record_uuid=str(record.uuid),
-                workspace_id=record.workspace_id,
-                file_path=record.file_path,
-                inserted_code=record.inserted_code,
-                model_name=record.model_name,
-                prompt_sha256=prompt_sha256,
-                timestamp_iso=record.timestamp_iso.isoformat(),
-                prev_hash=prev_hash,
-            )
-            if expected_hash != record.record_hash:
-                await log_audit_event(
-                    session,
-                    workspace_id=workspace_id,
-                    user_id=auth.subject,
-                    action="integrity_verify_hash_break",
-                    target_uuid=str(record.uuid),
-                    details={"expected_hash": expected_hash, "stored_hash": record.record_hash},
-                )
-                return {
-                    "ok": False,
-                    "records_checked": records_checked,
-                    "first_break_uuid": str(record.uuid),
-                    "states": states,
-                    "chainState": ChainState.TAMPERED.value,
-                    "message": (
-                        f"Hash mismatch at record {record.uuid}: stored hash does not match "
-                        "recomputed value — record may have been tampered with."
-                    ),
-                }
-            states["active"] += 1
+    verdict = verify_chain_rows(rows, _lifecycle_valid)
 
-        if record.prev_hash != prev_hash:
-            await log_audit_event(
-                session,
-                workspace_id=workspace_id,
-                user_id=auth.subject,
-                action="integrity_verify_chain_break",
-                target_uuid=str(record.uuid),
-                details={"expected_prev": prev_hash, "stored_prev": record.prev_hash},
-            )
-            return {
-                "ok": False,
-                "records_checked": records_checked,
-                "first_break_uuid": str(record.uuid),
-                "states": states,
-                "chainState": ChainState.TAMPERED.value,
-                "message": (
-                    f"Chain break at record {record.uuid}: prev_hash does not link "
-                    "to the preceding record."
-                ),
-            }
+    if not verdict.ok:
+        broken = rows[verdict.first_break_index]
+        await log_audit_event(
+            session,
+            workspace_id=workspace_id,
+            user_id=auth.subject,
+            action=_AUDIT_ACTION[verdict.reason],
+            target_uuid=broken.uuid,
+            details=_audit_details(verdict),
+        )
+        return {
+            "ok": False,
+            "records_checked": verdict.records_checked,
+            "first_break_uuid": broken.uuid,
+            "states": verdict.states,
+            "chainState": ChainState.TAMPERED.value,
+            "message": _message(verdict, broken.uuid, broken.lifecycle_state),
+        }
 
-        prev_hash = record.record_hash
-
+    states = verdict.states
+    records_checked = verdict.records_checked
     # A chain that is entirely active records has no scrubbed content to
     # distinguish; a chain containing redacted/deleted records is intact but
     # only "tamper-evident" in the general sense described in the README —
