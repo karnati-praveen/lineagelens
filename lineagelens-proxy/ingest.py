@@ -11,16 +11,24 @@ import httpx
 from config import (
     BACKEND_URL,
     INGEST_TOKEN,
-    WORKSPACE_ID,
+    REDACT_PATTERN_PAIRS,
     REDACT_PATTERNS,
+    WORKSPACE_ID,
     _backend_url_points_to_proxy,
 )
 
 logger = logging.getLogger("lineagelens-proxy")
 
 # Shared client for all backend ingest calls — avoids a TCP+TLS handshake per capture.
-# Created on first use; never explicitly closed (process lifetime).
 _ingest_http_client: httpx.AsyncClient | None = None
+
+_INITIAL_REDACT_PATTERNS = REDACT_PATTERNS
+_INITIAL_REDACT_LEN = len(REDACT_PATTERNS)
+
+_COMMENT_STRIP_RE = re.compile(r"//[^\n]*|#[^\n]*|/\*.*?\*/", re.DOTALL)
+_WORD_TOKEN_RE = re.compile(r"\w+")
+_ASCII_WORD_BYTES_RE = re.compile(rb"[a-z0-9_]+")
+_CODE_BLOCK_RE = re.compile(r"```(?:\w+)?\n?(.*?)```", re.DOTALL)
 
 
 def _get_ingest_client() -> httpx.AsyncClient:
@@ -30,8 +38,23 @@ def _get_ingest_client() -> httpx.AsyncClient:
     return _ingest_http_client
 
 
+async def close_ingest_client() -> None:
+    """Close the shared ingest HTTP client on shutdown."""
+    global _ingest_http_client
+    if _ingest_http_client is not None:
+        await _ingest_http_client.aclose()
+        _ingest_http_client = None
+
+
 def _redact(text: str) -> str:
     """Apply REDACT_PATTERNS to text before it is sent to the ingest backend."""
+    if not text:
+        return text
+    if REDACT_PATTERNS is _INITIAL_REDACT_PATTERNS and len(REDACT_PATTERNS) == _INITIAL_REDACT_LEN:
+        for anchor, pattern in REDACT_PATTERN_PAIRS:
+            if anchor is None or anchor in text:
+                text = pattern.sub("[REDACTED]", text)
+        return text
     for pattern in REDACT_PATTERNS:
         text = pattern.sub("[REDACTED]", text)
     return text
@@ -57,37 +80,32 @@ def _compute_shingles(code: str, k: int = _LICENSE_SHINGLE_K) -> list[int]:
     Returns a list of 64-bit hashes suitable for JSON serialisation.
     Returns [] on any error so callers can safely skip the field.
     Uses stable SHA-256-derived hashes (not Python's hash()) for cross-process
-    reproducibility. Truncated to 64 bits (16 hex chars) so birthday collisions
-    stay negligible even for large codebases; must match the backend's
-    license_match_service.compute_shingles width.
+    reproducibility, truncated to big-endian 64 bits.
     """
     try:
-        # Normalise: strip comments, lowercase, tokenize on word chars
-        c = re.sub(r"//[^\n]*", " ", code)
-        c = re.sub(r"/\*.*?\*/", " ", c, flags=re.DOTALL)
-        c = re.sub(r"#[^\n]*", " ", c)
-        tokens = re.findall(r"\w+", c.lower())
-        if not tokens:
+        cleaned = _COMMENT_STRIP_RE.sub(" ", code) if ("/" in code or "#" in code) else code
+        if cleaned.isascii():
+            btokens = _ASCII_WORD_BYTES_RE.findall(cleaned.lower().encode("ascii"))
+        else:
+            tokens = _WORD_TOKEN_RE.findall(cleaned.lower())
+            btokens = [t.encode("utf-8") for t in tokens]
+        if not btokens:
             return []
-        if len(tokens) < k:
-            gram_str = " ".join(tokens)
-            return [int(hashlib.sha256(gram_str.encode()).hexdigest()[:16], 16)]
-        seen: set[int] = set()
-        for i in range(len(tokens) - k + 1):
-            gram_str = " ".join(tokens[i : i + k])
-            h = int(hashlib.sha256(gram_str.encode()).hexdigest()[:16], 16)
-            seen.add(h)
-        return list(seen)
+        sha256 = hashlib.sha256
+        from_bytes = int.from_bytes
+        if len(btokens) < k:
+            return [from_bytes(sha256(b" ".join(btokens)).digest()[:8], "big")]
+        if k == 5:
+            grams = set(zip(btokens, btokens[1:], btokens[2:], btokens[3:], btokens[4:]))
+        else:
+            grams = {tuple(btokens[i : i + k]) for i in range(len(btokens) - k + 1)}
+        return list({from_bytes(sha256(b" ".join(g)).digest()[:8], "big") for g in grams})
     except Exception:
         return []
 
 
 def _license_scan(code: str) -> dict | None:
-    """Build a licenseScan payload for the backend, or None on error / empty code.
-
-    Non-blocking: any exception returns None so the caller can omit the field.
-    Size-bounded: fingerprinting is skipped for very large code blocks.
-    """
+    """Build a licenseScan payload for the backend, or None on error / empty code."""
     try:
         if not code or len(code) > _LICENSE_SCAN_MAX_CHARS:
             return None
@@ -106,7 +124,7 @@ _COMMITMENT_VERSION = "1"
 def _sha256_text(value: str | None) -> str | None:
     if value is None:
         return None
-    return hashlib.sha256(value.encode()).hexdigest()
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def _prompt_commitment(prompt_messages) -> str | None:
@@ -118,19 +136,11 @@ def _prompt_commitment(prompt_messages) -> str | None:
         canonical = json.dumps(prompt_messages, sort_keys=True, default=str)
     except Exception:
         canonical = str(prompt_messages)
-    return hashlib.sha256(canonical.encode()).hexdigest()
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _build_commitments(*, inserted_text: str | None, prompt_messages=None) -> dict:
-    """Client-side (proxy) commitment to what was captured BEFORE it reaches the
-    backend (PART 2 #17).
-
-    The proxy is a privileged observer/modifier; self-hosting reduces but does
-    not remove that trust. Committing to the inserted code and prompt digests
-    here lets the backend's evidence layer detect if its own stored content
-    later disagrees with what the client actually saw — instead of silently
-    accepting whatever the proxy/DB holds.
-    """
+    """Client-side (proxy) commitment to what was captured BEFORE it reaches the backend."""
     return {
         "version": _COMMITMENT_VERSION,
         "algorithm": "sha256",
@@ -142,11 +152,57 @@ def _build_commitments(*, inserted_text: str | None, prompt_messages=None) -> di
 
 def _extract_code(text: str) -> str:
     """Pull out fenced code blocks; fall back to full text if none found."""
-    blocks = re.findall(r"```(?:\w+)?\n?(.*?)```", text, re.DOTALL)
-    non_empty = [b.strip() for b in blocks if b.strip()]
-    if non_empty:
-        return "\n\n".join(non_empty)
+    if "```" in text:
+        blocks = _CODE_BLOCK_RE.findall(text)
+        non_empty = [b.strip() for b in blocks if b.strip()]
+        if non_empty:
+            return "\n\n".join(non_empty)
     return text.strip()
+
+
+def _can_ingest(context_label: str) -> bool:
+    """Return True if backend ingest is configured and safe from proxy loops."""
+    if _backend_url_points_to_proxy():
+        logger.error(
+            "BACKEND_URL points at the proxy itself — skipping %s to avoid loop.",
+            context_label,
+        )
+        return False
+    if not INGEST_TOKEN:
+        logger.debug("BACKEND_INGEST_TOKEN not configured — skipping %s", context_label)
+        return False
+    return True
+
+
+async def _post_to_backend(endpoint: str, payload: dict, context_label: str) -> bool:
+    """POST *payload* to the backend ingest endpoint; fail-open on errors."""
+    try:
+        resp = await _get_ingest_client().post(
+            f"{BACKEND_URL}/{endpoint}",
+            json=payload,
+            headers={"Authorization": f"Bearer {INGEST_TOKEN}"},
+        )
+        resp.raise_for_status()
+        return True
+    except Exception as exc:
+        logger.error(
+            "Failed to deliver %s to backend: %s %s",
+            context_label, type(exc).__name__, exc,
+        )
+        return False
+
+
+def _attach_routing_provenance(provenance: dict, routing_info: dict | None) -> None:
+    """Ensure provenance carries both original and routed model names when routed."""
+    if not routing_info:
+        return
+    routed_model = routing_info.get("routedModel") or ""
+    original_model = routing_info.get("originalModel") or ""
+    if routed_model:
+        provenance["modelName"] = routed_model
+        provenance["routedModel"] = routed_model
+    if original_model:
+        provenance["originalModel"] = original_model
 
 
 async def _ingest_edit(
@@ -157,14 +213,7 @@ async def _ingest_edit(
     provider: str,
 ) -> None:
     """Send a resolved structured edit to the backend."""
-    if _backend_url_points_to_proxy():
-        logger.error(
-            "BACKEND_URL points at the proxy itself — skipping edit capture to avoid leaking payloads upstream."
-        )
-        return
-
-    if not INGEST_TOKEN:
-        logger.debug("BACKEND_INGEST_TOKEN not configured — skipping edit capture")
+    if not _can_ingest("edit capture"):
         return
 
     new_string = _redact(edit.get("new_string") or "")
@@ -174,6 +223,23 @@ async def _ingest_edit(
 
     redacted_messages = _redact_value(edit.get("_messages", []) or [])
     redacted_system = _redact_value(edit.get("_system", "") or "")
+    routing_info = edit.get("_routing")
+
+    provenance = _redact_value({
+        "source": "lineagelens-universal-proxy",
+        "provider": provider,
+        "toolUseId": edit.get("tool_use_id", ""),
+        "toolName": edit.get("tool_name", ""),
+        "editIndex": edit.get("edit_index", 0),
+        "oldString": old_string,
+        "verb": edit.get("verb", ""),
+        "movedTo": edit.get("moved_to", ""),
+        "status": status,
+        "errorMessage": error_message,
+        "sessionKey": session_key,
+        "modelName": edit.get("_model", "") or "",
+    })
+    _attach_routing_provenance(provenance, routing_info)
 
     payload = {
         "id": str(uuid.uuid4()),
@@ -183,50 +249,21 @@ async def _ingest_edit(
         "workspaceId": WORKSPACE_ID,
         "promptMessages": redacted_messages,
         "systemPrompt": redacted_system,
-        "provenance": _redact_value({
-            "source": "lineagelens-universal-proxy",
-            "provider": provider,
-            "toolUseId": edit.get("tool_use_id", ""),
-            "toolName": edit.get("tool_name", ""),
-            "editIndex": edit.get("edit_index", 0),
-            "oldString": old_string,
-            "verb": edit.get("verb", ""),
-            "movedTo": edit.get("moved_to", ""),
-            "status": status,
-            "errorMessage": error_message,
-            "sessionKey": session_key,
-            "modelName": edit.get("_model", "") or "",
-        }),
+        "provenance": provenance,
+        "commitments": _build_commitments(
+            inserted_text=new_string, prompt_messages=redacted_messages
+        ),
     }
-    payload["commitments"] = _build_commitments(
-        inserted_text=new_string, prompt_messages=redacted_messages
-    )
-    routing_info = edit.get("_routing")
     if routing_info:
         payload["routing"] = routing_info
-    # F5: attach license fingerprint — fail-open
-    try:
-        scan = _license_scan(new_string)
-        if scan:
-            payload["licenseScan"] = scan
-    except Exception as _lse:
-        logger.debug("License scan skipped (edit): %s", _lse)
+    scan = _license_scan(new_string)
+    if scan:
+        payload["licenseScan"] = scan
 
-    try:
-        resp = await _get_ingest_client().post(
-            f"{BACKEND_URL}/ingest",
-            json=payload,
-            headers={"Authorization": f"Bearer {INGEST_TOKEN}"},
-        )
-        resp.raise_for_status()
+    if await _post_to_backend("ingest", payload, "edit"):
         logger.info(
             "edit captured: tool=%s file=%s status=%s",
             edit.get("tool_name"), edit.get("file_path"), status,
-        )
-    except Exception as exc:
-        logger.error(
-            "Failed to deliver edit to backend: %s %s",
-            type(exc).__name__, exc,
         )
 
 
@@ -235,20 +272,8 @@ async def _ingest_agent_actions(
     session_key: str,
     prompt_context_id: str,
 ) -> None:
-    """Send captured agent actions to the backend action ledger.
-
-    Fail-open: any error is logged but never propagates to the caller so the
-    existing proxy forwarding path is never disrupted.
-    """
-    if not actions:
-        return
-    if _backend_url_points_to_proxy():
-        logger.error(
-            "BACKEND_URL points at the proxy itself — skipping agent action capture to avoid loop."
-        )
-        return
-    if not INGEST_TOKEN:
-        logger.debug("BACKEND_INGEST_TOKEN not configured — skipping agent action capture")
+    """Send captured agent actions to the backend action ledger (fail-open)."""
+    if not actions or not _can_ingest("agent action capture"):
         return
 
     payload = {
@@ -257,23 +282,11 @@ async def _ingest_agent_actions(
         "promptContextId": prompt_context_id or None,
         "actions": actions,
     }
-    try:
-        resp = await _get_ingest_client().post(
-            f"{BACKEND_URL}/agent-actions",
-            json=payload,
-            headers={"Authorization": f"Bearer {INGEST_TOKEN}"},
-        )
-        resp.raise_for_status()
+    if await _post_to_backend("agent-actions", payload, "agent actions"):
         logger.info(
             "agent actions captured: %d action(s) for session %s",
             len(actions),
             session_key[:8],
-        )
-    except Exception as exc:
-        logger.error(
-            "Failed to deliver agent actions to backend: %s %s",
-            type(exc).__name__,
-            exc,
         )
 
 
@@ -285,21 +298,25 @@ async def _ingest(
     upstream_method: str = "POST",
     upstream_status: int = 200,
     routing_info: dict | None = None,
+    model_name: str = "",
 ) -> None:
-    if not text.strip():
-        return
-    if _backend_url_points_to_proxy():
-        logger.error(
-            "BACKEND_URL points at the proxy itself — skipping capture to avoid leaking payloads upstream."
-        )
-        return
-    if not INGEST_TOKEN:
-        logger.debug("BACKEND_INGEST_TOKEN not configured — skipping capture")
+    if not text.strip() or not _can_ingest("capture"):
         return
 
     code = _redact(_extract_code(text))
     if not code:
         return
+
+    provenance: dict = {
+        "source": "lineagelens-universal-proxy",
+        "upstreamPath": upstream_path,
+        "upstreamMethod": upstream_method,
+        "upstreamStatus": upstream_status,
+        "provider": provider,
+    }
+    if model_name:
+        provenance["modelName"] = model_name
+    _attach_routing_provenance(provenance, routing_info)
 
     payload: dict = {
         "id": str(uuid.uuid4()),
@@ -307,34 +324,14 @@ async def _ingest(
         "filePath": file_path,
         "insertedText": code,
         "workspaceId": WORKSPACE_ID,
-        "provenance": {
-            "source": "lineagelens-universal-proxy",
-            "upstreamPath": upstream_path,
-            "upstreamMethod": upstream_method,
-            "upstreamStatus": upstream_status,
-            "provider": provider,
-        },
+        "provenance": provenance,
+        "commitments": _build_commitments(inserted_text=code),
     }
-    payload["commitments"] = _build_commitments(inserted_text=code)
     if routing_info:
         payload["routing"] = routing_info
-    # F5: attach license fingerprint — fail-open: never break forwarding on error
-    try:
-        scan = _license_scan(code)
-        if scan:
-            payload["licenseScan"] = scan
-    except Exception as _lse:
-        logger.debug("License scan skipped: %s", _lse)
+    scan = _license_scan(code)
+    if scan:
+        payload["licenseScan"] = scan
 
-    try:
-        resp = await _get_ingest_client().post(
-            f"{BACKEND_URL}/ingest",
-            json=payload,
-            headers={"Authorization": f"Bearer {INGEST_TOKEN}"},
-        )
-        resp.raise_for_status()
+    if await _post_to_backend("ingest", payload, "ingest"):
         logger.info("captured %d chars -> backend (provider=%s)", len(code), provider)
-    except Exception as exc:
-        logger.error(
-            "Failed to deliver ingest to backend: %s %s", type(exc).__name__, exc
-        )

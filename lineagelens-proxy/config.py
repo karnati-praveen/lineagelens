@@ -11,28 +11,35 @@ PROXY_PORT        = int(os.environ.get("PROXY_PORT", "8788"))
 PROXY_HOST        = os.environ.get("PROXY_HOST", "127.0.0.1")
 MAX_BODY_BYTES    = int(os.environ.get("PROXY_MAX_BODY_BYTES", "2000000"))
 
-# Built-in patterns for common secret shapes.
-_DEFAULT_REDACT_PATTERN_STRINGS = [
-    r"sk-[A-Za-z0-9_-]{16,}",                       # OpenAI / generic sk- keys
-    r"sk-ant-[A-Za-z0-9_-]{16,}",                   # Anthropic keys
-    r"AIza[0-9A-Za-z_-]{20,}",                       # Google API keys
-    r"ya29\.[0-9A-Za-z_-]+",                         # Google OAuth access tokens
-    r"gh[pousr]_[A-Za-z0-9]{20,}",                   # GitHub tokens (ghp_, gho_, etc.)
-    r"github_pat_[A-Za-z0-9_]{20,}",                 # GitHub fine-grained PATs
-    r"xox[baprs]-[A-Za-z0-9-]{10,}",                 # Slack tokens
-    r"AKIA[0-9A-Z]{16}",                             # AWS access key IDs
-    r"(?i)bearer\s+[A-Za-z0-9._~+/-]{20,}=*",        # Bearer tokens
-    r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",  # JWTs
-    r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----",     # private keys
+# Built-in patterns for common secret shapes: (literal_anchor_or_None, regex).
+# Keeping a case-sensitive literal anchor lets _redact() skip non-matching
+# strings via C-level `anchor in text` before invoking the regex engine.
+_DEFAULT_REDACT_SPECS: list[tuple[str | None, str]] = [
+    ("sk-",         r"sk-[A-Za-z0-9_-]{16,}"),                       # OpenAI / generic sk- keys
+    ("sk-ant-",     r"sk-ant-[A-Za-z0-9_-]{16,}"),                   # Anthropic keys
+    ("AIza",        r"AIza[0-9A-Za-z_-]{20,}"),                       # Google API keys
+    ("ya29.",       r"ya29\.[0-9A-Za-z_-]+"),                         # Google OAuth access tokens
+    ("gh",          r"gh[pousr]_[A-Za-z0-9]{20,}"),                   # GitHub tokens (ghp_, gho_, etc.)
+    ("github_pat_", r"github_pat_[A-Za-z0-9_]{20,}"),                 # GitHub fine-grained PATs
+    ("xox",         r"xox[baprs]-[A-Za-z0-9-]{10,}"),                 # Slack tokens
+    ("AKIA",        r"AKIA[0-9A-Z]{16}"),                             # AWS access key IDs
+    (None,          r"(?i)bearer\s+[A-Za-z0-9._~+/-]{20,}=*"),        # Bearer tokens
+    ("eyJ",         r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),  # JWTs
+    ("-----BEGIN ", r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----"),     # private keys
 ]
+_DEFAULT_REDACT_PATTERN_STRINGS = [pat for _, pat in _DEFAULT_REDACT_SPECS]
+_DEFAULT_ANCHOR_BY_PATTERN = {pat: anchor for anchor, pat in _DEFAULT_REDACT_SPECS}
 
 _REDACT_PATTERNS_RAW = [p.strip() for p in os.environ.get("PROXY_REDACT_PATTERNS", "").split(",") if p.strip()]
 if os.environ.get("PROXY_DISABLE_DEFAULT_REDACTION", "").strip().lower() not in {"1", "true", "yes"}:
     _REDACT_PATTERNS_RAW = _DEFAULT_REDACT_PATTERN_STRINGS + _REDACT_PATTERNS_RAW
 REDACT_PATTERNS: list[re.Pattern] = []
+REDACT_PATTERN_PAIRS: list[tuple[str | None, re.Pattern]] = []
 for _rp in _REDACT_PATTERNS_RAW:
     try:
-        REDACT_PATTERNS.append(re.compile(_rp))
+        _compiled = re.compile(_rp)
+        REDACT_PATTERNS.append(_compiled)
+        REDACT_PATTERN_PAIRS.append((_DEFAULT_ANCHOR_BY_PATTERN.get(_rp), _compiled))
     except re.error as _rp_err:
         print(f"[lineagelens-proxy] WARNING: ignoring invalid PROXY_REDACT_PATTERNS entry {_rp!r}: {_rp_err}", file=_sys.stderr)
 
