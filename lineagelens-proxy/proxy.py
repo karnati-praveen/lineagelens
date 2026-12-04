@@ -824,7 +824,17 @@ if __name__ == "__main__":
         _warn_if_unusual_upstream(_OPENAI_UPSTREAM_URL, "OPENAI_UPSTREAM_URL")
         _warn_if_unusual_upstream(_GEMINI_UPSTREAM_URL, "GEMINI_UPSTREAM_URL")
 
-        _assert_not_open_relay()
+        # Only the CONNECT tunnel can act as an open relay; the reverse proxy on
+        # PROXY_PORT forwards solely to the configured provider upstreams. So a
+        # missing PROXY_CONNECT_TOKEN on a non-loopback bind disables the tunnel
+        # (fail closed) instead of taking down the whole proxy.
+        connect_enabled = True
+        try:
+            _assert_not_open_relay()
+        except SystemExit as exc:
+            connect_enabled = False
+            logger.error("%s CONNECT tunnel on port %d is DISABLED; the reverse proxy on port %d keeps serving.",
+                         exc, PROXY_CONNECT_PORT, PROXY_PORT)
 
         if _backend_url_points_to_proxy():
             logger.error(
@@ -846,6 +856,9 @@ if __name__ == "__main__":
                     ", ".join(missing),
                 )
 
-        await asyncio.gather(server.serve(), _run_connect_server())
+        if connect_enabled:
+            await asyncio.gather(server.serve(), _run_connect_server())
+        else:
+            await server.serve()
 
     asyncio.run(_main())
