@@ -8,26 +8,12 @@
 import * as vscode from 'vscode';
 import { CaptureRecord, CaptureStore, LineageState } from '../store';
 import { locateCapture } from '../evidence/rangeBinding';
-import { sourceLabel } from './labels';
+import { sourceLabel, reviewLabel } from './labels';
+import { getNonce, escapeHtml as esc, buildWebviewCsp } from '../webviewUtils';
 
 interface TimelineItem {
   record: CaptureRecord;
   lineage: LineageState;
-}
-
-function esc(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function getNonce(): string {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let out = '';
-  for (let i = 0; i < 24; i++) { out += chars.charAt(Math.floor(Math.random() * chars.length)); }
-  return out;
 }
 
 function lineageLabel(state: LineageState): string {
@@ -40,16 +26,6 @@ function lineageLabel(state: LineageState): string {
   }
 }
 
-function reviewLabel(state: CaptureRecord['reviewState']): string {
-  switch (state) {
-    case 'reviewed': return 'reviewed';
-    case 'needs_changes': return 'needs changes';
-    case 'rejected': return 'rejected';
-    case 'accepted': return 'accepted';
-    default: return 'unreviewed';
-  }
-}
-
 /** Open (or reveal) the AI timeline webview for the active editor's file. */
 export function openFileTimeline(store: CaptureStore, context: vscode.ExtensionContext): void {
   const editor = vscode.window.activeTextEditor;
@@ -59,12 +35,13 @@ export function openFileTimeline(store: CaptureStore, context: vscode.ExtensionC
   }
 
   const filePath = editor.document.uri.fsPath;
+  const normFile = process.platform === 'win32' ? filePath.toLowerCase() : filePath;
   const text = editor.document.getText();
   const fileName = filePath.split(/[\\/]/).filter(Boolean).pop() || filePath;
 
   const items: TimelineItem[] = store
     .getAll()
-    .filter((r) => r.filePath === filePath)
+    .filter((r) => (process.platform === 'win32' ? r.filePath.toLowerCase() : r.filePath) === normFile)
     .map((r) => ({ record: r, lineage: locateCapture(text, r).lineageState }))
     // Oldest first — read the file's AI history top-to-bottom.
     .sort((a, b) => a.record.timestamp.localeCompare(b.record.timestamp));
@@ -95,11 +72,7 @@ export function openFileTimeline(store: CaptureStore, context: vscode.ExtensionC
 
 function timelineHtml(webview: vscode.Webview, fileName: string, items: TimelineItem[]): string {
   const nonce = getNonce();
-  const csp = [
-    `default-src 'none'`,
-    `style-src ${webview.cspSource} 'unsafe-inline'`,
-    `script-src 'nonce-${nonce}'`,
-  ].join('; ');
+  const csp = buildWebviewCsp(webview, nonce);
 
   const rows = items
     .map((it) => {

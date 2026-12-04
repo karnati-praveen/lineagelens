@@ -14,11 +14,13 @@
 
 const REDACTED = '[REDACTED]';
 
-// Order matters only for readability; all patterns are applied. Each uses the
-// global flag so every occurrence is replaced and counted.
+// Order matters: composite envelopes (PEM blocks, JWTs) must match before
+// shorter inner token patterns (e.g. sk- / AIza) so an embedded substring
+// cannot break the outer match and leak the rest of the envelope.
 const SECRET_PATTERNS: RegExp[] = [
   // Private key blocks — redact the whole PEM body, not just the header.
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+  /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, // JWTs
   /sk-ant-[A-Za-z0-9_-]{16,}/g, // Anthropic
   /sk-[A-Za-z0-9_-]{16,}/g, // OpenAI / generic sk- keys
   /AIza[0-9A-Za-z_-]{20,}/g, // Google API keys
@@ -27,7 +29,6 @@ const SECRET_PATTERNS: RegExp[] = [
   /github_pat_[A-Za-z0-9_]{20,}/g, // GitHub fine-grained PATs
   /xox[baprs]-[A-Za-z0-9-]{10,}/g, // Slack tokens
   /AKIA[0-9A-Z]{16}/g, // AWS access key IDs
-  /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, // JWTs
   /\bBearer\s+[A-Za-z0-9._~+/-]{20,}=*/gi, // Bearer tokens
 ];
 

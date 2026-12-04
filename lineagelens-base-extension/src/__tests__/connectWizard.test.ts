@@ -102,6 +102,19 @@ describe('probeServerHealth', () => {
     const result = await probeServerHealth('http://localhost:8787', mockFetch);
     expect(result.ok).toBe(false);
   });
+
+  test('passes an AbortSignal and honors timeoutMs', async () => {
+    let sawSignal = false;
+    const hangingFetch: FetchLike = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        sawSignal = Boolean(init?.signal);
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+
+    const result = await probeServerHealth('http://localhost:8787', hangingFetch, 10);
+    expect(sawSignal).toBe(true);
+    expect(result.ok).toBe(false);
+  });
 });
 
 describe('redeemBaseConnectCode', () => {

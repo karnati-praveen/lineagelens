@@ -1,4 +1,5 @@
 src/**
+bench/**
 node_modules/**
 .vscode/**
 tsconfig.json

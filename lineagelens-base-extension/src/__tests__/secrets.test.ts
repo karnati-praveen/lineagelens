@@ -53,6 +53,13 @@ describe('redactSecrets', () => {
   test('handles empty input', () => {
     expect(redactSecrets('')).toEqual({ text: '', count: 0 });
   });
+
+  test('redacts a full JWT even when its payload contains an sk- substring', () => {
+    const jwt = 'eyJaaaaaaaaaaa.bbbbsk-1234567890abcdef.cccccccccccc';
+    const { text } = redactSecrets(`token=${jwt}`);
+    expect(text).toBe('token=[REDACTED]');
+    expect(text).not.toContain('eyJaaaaaaaaaaa');
+  });
 });
 
 describe('containsSecret', () => {

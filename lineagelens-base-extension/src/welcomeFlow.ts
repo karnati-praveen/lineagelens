@@ -93,10 +93,6 @@ export async function removeEmail(context: vscode.ExtensionContext): Promise<voi
     }
 }
 
-export function getSavedEmail(context: vscode.ExtensionContext): string | undefined {
-    return context.globalState.get<string>(KEY_USER_EMAIL);
-}
-
 // ── fire-and-forget helpers ───────────────────────────────────────────────────
 
 function fireAndForgetPostLead(email: string, context: vscode.ExtensionContext): void {

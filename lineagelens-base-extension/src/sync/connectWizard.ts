@@ -57,9 +57,11 @@ export async function probeServerHealth(
 ): Promise<BaseServerHealth> {
   const doFetch = fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
   const normalized = normalizeServerUrl(serverUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(0, timeoutMs));
 
   try {
-    const resp = await doFetch(`${normalized}/health`, { method: 'GET' });
+    const resp = await doFetch(`${normalized}/health`, { method: 'GET', signal: controller.signal });
     if (resp.status !== 200) {
       return { ok: false };
     }
@@ -75,6 +77,8 @@ export async function probeServerHealth(
     return { ok: false };
   } catch {
     return { ok: false };
+  } finally {
+    clearTimeout(timer);
   }
 }
 

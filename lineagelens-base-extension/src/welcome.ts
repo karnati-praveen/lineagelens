@@ -8,6 +8,7 @@
  */
 
 import * as vscode from 'vscode';
+import { getNonce, buildWebviewCsp } from './webviewUtils';
 
 const PROXY_DOCS_URL = 'https://github.com/karnati-praveen/lineagelens#proxy';
 
@@ -74,20 +75,9 @@ export function openWelcomePanel(context: vscode.ExtensionContext, store?: { get
   }, undefined, context.subscriptions);
 }
 
-function getNonce(): string {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let out = '';
-  for (let i = 0; i < 24; i++) { out += chars.charAt(Math.floor(Math.random() * chars.length)); }
-  return out;
-}
-
 function renderHtml(webview: vscode.Webview, tour: WelcomeTour = { captured: false, reviewed: false, verified: false }): string {
   const nonce = getNonce();
-  const csp = [
-    `default-src 'none'`,
-    `style-src ${webview.cspSource} 'unsafe-inline'`,
-    `script-src 'nonce-${nonce}'`,
-  ].join('; ');
+  const csp = buildWebviewCsp(webview, nonce);
 
   return `<!DOCTYPE html>
 <html lang="en">

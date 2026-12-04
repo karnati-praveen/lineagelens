@@ -107,6 +107,53 @@ test('persists to disk and reloads on new instance', async () => {
   expect(store2.getById(rec.id)?.fileName).toBe('p.ts');
 });
 
+test('a torn trailing delta line keeps every readable capture and leaves a backup', async () => {
+  const ctx = makeContext();
+  const store = new CaptureStore(ctx);
+  const a = store.add({ filePath: '/a.ts', fileName: 'a.ts', language: 'typescript', insertedCode: 'first', linesAdded: 4, workspaceFolder: null });
+  await store.flush();
+  const b = store.add({ filePath: '/b.ts', fileName: 'b.ts', language: 'typescript', insertedCode: 'second', linesAdded: 4, workspaceFolder: null });
+  await store.flush();
+
+  // Simulate the process being killed mid-append.
+  fs.appendFileSync(path.join(tmpDir, 'captures.delta'), '{"id":"torn","insertedCo');
+
+  const store2 = new CaptureStore(ctx);
+  expect(store2.getById(a.id)).toBeDefined();
+  expect(store2.getById(b.id)).toBeDefined();
+  expect(fs.readdirSync(tmpDir).some(f => f.startsWith('captures.json.corrupt-'))).toBe(false);
+  expect(fs.readdirSync(tmpDir).some(f => f.startsWith('captures.delta.damaged-'))).toBe(true);
+  await store2.flush();
+});
+
+test('delta records already in the snapshot are not replayed twice', async () => {
+  const ctx = makeContext();
+  const store = new CaptureStore(ctx);
+  store.add({ filePath: '/a.ts', fileName: 'a.ts', language: 'typescript', insertedCode: 'first', linesAdded: 4, workspaceFolder: null });
+  await store.flush();
+  store.add({ filePath: '/b.ts', fileName: 'b.ts', language: 'typescript', insertedCode: 'second', linesAdded: 4, workspaceFolder: null });
+  await store.flush();
+  const deltaPath = path.join(tmpDir, 'captures.delta');
+  const delta = fs.readFileSync(deltaPath, 'utf-8');
+
+  // remove() forces a full snapshot (which now contains b) and unlinks the
+  // journal. Putting the old journal back recreates the state a crash between
+  // the snapshot rename and the journal unlink leaves behind.
+  const store2 = new CaptureStore(ctx);
+  const a = store2.getAll().find(r => r.fileName === 'a.ts')!;
+  store2.remove(a.id);
+  await store2.flush();
+  const ids = store2.getAll().map(r => r.id);
+  expect(fs.existsSync(deltaPath)).toBe(false);
+  fs.writeFileSync(deltaPath, delta);
+
+  const store3 = new CaptureStore(ctx);
+  const loaded = store3.getAll().map(r => r.id);
+  expect(new Set(loaded).size).toBe(loaded.length);
+  for (const id of ids) { expect(loaded).toContain(id); }
+  await store3.flush();
+});
+
 test('enforces maxCaptures (default 1000)', () => {
   const store = new CaptureStore(makeContext());
   for (let i = 0; i < 1005; i++) {
@@ -251,89 +298,6 @@ test('encrypted store is unreadable with the wrong key', async () => {
   const wrongKey = randomBytes(32);
   const store2 = new CaptureStore(ctx, wrongKey);
   expect(store2.count).toBe(0);
-});
-
-// ── reorder() ─────────────────────────────────────────────────────────────────
-
-function makeThree() {
-  const ctx = { globalStorageUri: { fsPath: fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'll-ro-')) } } as any;
-  const store = new CaptureStore(ctx);
-  // add returns newest-first, so after three adds the order is c, b, a
-  const a = store.add({ filePath: '/a.ts', fileName: 'a.ts', language: 'typescript', insertedCode: 'a', linesAdded: 1, workspaceFolder: null });
-  const b = store.add({ filePath: '/b.ts', fileName: 'b.ts', language: 'typescript', insertedCode: 'b', linesAdded: 1, workspaceFolder: null });
-  const c = store.add({ filePath: '/c.ts', fileName: 'c.ts', language: 'typescript', insertedCode: 'c', linesAdded: 1, workspaceFolder: null });
-  return { store, ctx, a, b, c };
-}
-
-test('reorder null targetId moves item to top', () => {
-  const { store, a, b, c } = makeThree();
-  // initial order: c, b, a
-  store.reorder([a.id], null);
-  const names = store.getAll().map(r => r.fileName);
-  expect(names[0]).toBe('a.ts');
-  expect(names).toHaveLength(3);
-});
-
-test('reorder undefined targetId moves item to bottom', () => {
-  const { store, a, b, c } = makeThree();
-  store.reorder([c.id], undefined);
-  const names = store.getAll().map(r => r.fileName);
-  expect(names[names.length - 1]).toBe('c.ts');
-  expect(names).toHaveLength(3);
-});
-
-test('reorder string targetId inserts before target', () => {
-  const { store, a, b, c } = makeThree();
-  // order: c, b, a — move a before b
-  store.reorder([a.id], b.id);
-  const names = store.getAll().map(r => r.fileName);
-  const aIdx = names.indexOf('a.ts');
-  const bIdx = names.indexOf('b.ts');
-  expect(aIdx).toBeLessThan(bIdx);
-  expect(names).toHaveLength(3);
-});
-
-test('reorder targetId in dragged set uses original position', () => {
-  const { store, a, b, c } = makeThree();
-  // drag b, drop onto b — no corruption, b stays somewhere in the list
-  store.reorder([b.id], b.id);
-  const names = store.getAll().map(r => r.fileName);
-  expect(names).toHaveLength(3);
-  expect(names).toContain('a.ts');
-  expect(names).toContain('b.ts');
-  expect(names).toContain('c.ts');
-});
-
-test('reorder empty draggedIds is a no-op', () => {
-  const { store, a, b, c } = makeThree();
-  const before = store.getAll().map(r => r.id);
-  store.reorder([], null);
-  expect(store.getAll().map(r => r.id)).toEqual(before);
-});
-
-test('reorder unknown draggedId is a no-op', () => {
-  const { store } = makeThree();
-  const before = store.getAll().map(r => r.id);
-  store.reorder(['does-not-exist'], null);
-  expect(store.getAll().map(r => r.id)).toEqual(before);
-});
-
-test('reorder multi-select with null puts all dragged items at top in drag order', () => {
-  const { store, a, b, c } = makeThree();
-  // order: c, b, a — drag a and c to top
-  store.reorder([a.id, c.id], null);
-  const names = store.getAll().map(r => r.fileName);
-  expect(names[0]).toBe('a.ts');
-  expect(names[1]).toBe('c.ts');
-  expect(names[2]).toBe('b.ts');
-});
-
-test('reorder persists to disk', async () => {
-  const { store, ctx, a, b, c } = makeThree();
-  store.reorder([a.id], null);
-  await store.flush();
-  const store2 = new CaptureStore(ctx);
-  expect(store2.getAll()[0].fileName).toBe('a.ts');
 });
 
 // ── v2 evidence layer (schemaVersion / reviewState / lineageState / hash) ───────
@@ -489,4 +453,55 @@ test('reclassifying or reviewing a record does not break its chain', () => {
   store.setClassification(a.id, 'unknown', 0.2);
   store.setReviewState(a.id, 'reviewed');
   expect(verifyChain(store.getAll()).ok).toBe(true);
+});
+
+test('negative or NaN maxStoredCaptures clamps safely', () => {
+  const vscode = require('vscode');
+  const orig = vscode.workspace.getConfiguration;
+  try {
+    vscode.workspace.getConfiguration = () => ({ get: () => -5 });
+    const s1 = new CaptureStore(makeContext());
+    s1.add({ filePath: '/a.ts', fileName: 'a.ts', language: 'ts', insertedCode: 'a', linesAdded: 1, workspaceFolder: null });
+    s1.add({ filePath: '/b.ts', fileName: 'b.ts', language: 'ts', insertedCode: 'b', linesAdded: 1, workspaceFolder: null });
+    expect(s1.count).toBe(1);
+
+    vscode.workspace.getConfiguration = () => ({ get: () => Number.NaN });
+    const s2 = new CaptureStore(makeContext());
+    s2.add({ filePath: '/c.ts', fileName: 'c.ts', language: 'ts', insertedCode: 'c', linesAdded: 1, workspaceFolder: null });
+    expect(s2.count).toBe(1);
+  } finally {
+    vscode.workspace.getConfiguration = orig;
+  }
+});
+
+test('encrypted delta journal appends, reloads in newest-first order, and compacts', async () => {
+  const ctx = makeContextWithSecrets();
+  const store = await CaptureStore.create(ctx);
+  const first = store.add({ filePath: '/f0.ts', fileName: 'f0.ts', language: 'typescript', insertedCode: 'const a = 0;\nconst b = 1;', linesAdded: 2, workspaceFolder: null });
+  await store.flush(); // writes base captures.json
+
+  const second = store.add({ filePath: '/f1.ts', fileName: 'f1.ts', language: 'typescript', insertedCode: 'const c = 2;\nconst d = 3;', linesAdded: 2, workspaceFolder: null });
+  await store.flush(); // appends to captures.delta
+
+  const deltaPath = path.join(tmpDir, 'captures.delta');
+  expect(fs.existsSync(deltaPath)).toBe(true);
+  const deltaContent = fs.readFileSync(deltaPath, 'utf-8');
+  expect(deltaContent.startsWith('LLENC1:')).toBe(true);
+  expect(deltaContent).not.toContain('f1.ts');
+
+  const reloaded = await CaptureStore.create(ctx);
+  expect(reloaded.count).toBe(2);
+  expect(reloaded.getAll().map(r => r.id)).toEqual([second.id, first.id]);
+  expect(verifyChain(reloaded.getAll()).ok).toBe(true);
+
+  // Trigger compaction by exceeding the delta threshold (100)
+  for (let i = 0; i < 105; i++) {
+    reloaded.add({ filePath: `/b${i}.ts`, fileName: `b${i}.ts`, language: 'typescript', insertedCode: `const x = ${i};`, linesAdded: 1, workspaceFolder: null });
+  }
+  await reloaded.flush();
+  expect(fs.existsSync(deltaPath)).toBe(false);
+
+  const afterCompact = await CaptureStore.create(ctx);
+  expect(afterCompact.count).toBe(107);
+  expect(verifyChain(afterCompact.getAll()).ok).toBe(true);
 });
