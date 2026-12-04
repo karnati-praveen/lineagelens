@@ -1,5 +1,5 @@
-# LineageLens Lite — Quick Start (Windows PowerShell 5.1)
-# Single container, SQLite, zero external dependencies.
+﻿# LineageLens Lite — Quick Start (Windows PowerShell 5.1)
+# Backend + Proxy, SQLite, zero external dependencies.
 # Runs on a laptop or VM. Mirrors quickstart-lite.sh step-for-step.
 #
 # Usage: .\quickstart-lite.ps1
@@ -27,7 +27,7 @@ function Write-Die  {
 Write-Host ""
 Write-Host "============================================" -ForegroundColor Cyan
 Write-Host "   LineageLens Lite  -  Quick Start        " -ForegroundColor Cyan
-Write-Host "   Single container . SQLite . No deps     " -ForegroundColor Cyan
+Write-Host "   SQLite . Backend + Proxy . No DB deps   " -ForegroundColor Cyan
 Write-Host "============================================" -ForegroundColor Cyan
 
 # ── 1. Prerequisites ──────────────────────────────────────────────────────────
@@ -112,8 +112,9 @@ if (Test-Path $EnvFile) {
 
     $JwtSecret        = New-RandomHex -ByteCount 48
     $JwtRefreshSecret = New-RandomHex -ByteCount 48
+    $ProxyIngestToken = New-RandomHex -ByteCount 32
 
-    $envContent = "JWT_SECRET_KEY=$JwtSecret`r`nJWT_REFRESH_SECRET_KEY=$JwtRefreshSecret`r`n# Optional: set this to enable AI-powered explanations`r`n# EXPLAIN_LLM_API_KEY=sk-...`r`n# BACKEND_CORS_ORIGINS=http://localhost:3000`r`n"
+    $envContent = "JWT_SECRET_KEY=$JwtSecret`r`nJWT_REFRESH_SECRET_KEY=$JwtRefreshSecret`r`nPROXY_INGEST_TOKEN=$ProxyIngestToken`r`n# Optional: set this to enable AI-powered explanations`r`n# EXPLAIN_LLM_API_KEY=sk-...`r`n# BACKEND_CORS_ORIGINS=http://localhost:3000`r`n"
 
     # Write UTF-8 WITHOUT BOM; python-dotenv chokes on the UTF-8 BOM that
     # PowerShell's default Out-File / Set-Content adds on Windows.
@@ -122,6 +123,7 @@ if (Test-Path $EnvFile) {
 
     Write-Ok "JWT_SECRET_KEY         generated"
     Write-Ok "JWT_REFRESH_SECRET_KEY generated"
+    Write-Ok "PROXY_INGEST_TOKEN     generated"
     Write-Ok "Written to: $EnvFile"
 }
 

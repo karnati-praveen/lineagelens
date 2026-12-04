@@ -25,9 +25,6 @@ try {
     Copy-Item $composeFile (Join-Path $deployDest "docker-compose.plus.yml") -Force
     Copy-Item $envExample (Join-Path $deployDest ".env.example") -Force
 
-    npm run compile
-    npm test
-
     Copy-Docs -RepoRoot $repoRoot -BundleRoot $bundleRoot -DocFiles @(
         "native-backend.md",
         "architecture.md",

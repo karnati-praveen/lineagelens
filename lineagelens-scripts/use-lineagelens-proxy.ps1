@@ -1,13 +1,15 @@
 param(
-    [int]$Port = 8788
+    [int]$Port = 8788,
+    [int]$ConnectPort = 8789
 )
 
 $proxyUrl = "http://127.0.0.1:$Port"
+$connectUrl = "http://127.0.0.1:$ConnectPort"
 
 $env:ANTHROPIC_BASE_URL = $proxyUrl
 $env:OPENAI_BASE_URL = $proxyUrl
-$env:HTTP_PROXY = $proxyUrl
-$env:HTTPS_PROXY = $proxyUrl
+$env:HTTP_PROXY = $connectUrl
+$env:HTTPS_PROXY = $connectUrl
 $env:NO_PROXY = "127.0.0.1,localhost"
 
 Write-Host "LineageLens proxy environment enabled for this PowerShell session:"

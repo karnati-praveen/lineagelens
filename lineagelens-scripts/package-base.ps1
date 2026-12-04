@@ -12,17 +12,17 @@ try {
 
     Write-Host "Building lineagelens-base v$version..."
 
-    # Install deps (no package-lock in base extension, so use install not ci)
-    npm install
+    # Install deps from lockfile
+    npm ci
 
-    # Compile TypeScript → dist/extension.js via esbuild
+    # Compile TypeScript -> dist/extension.js via esbuild
     npm run build
+
+    # Ensure output directory exists before packaging VSIX
+    New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
 
     # Package VSIX
     npx vsce package --no-dependencies --allow-missing-repository --out (Join-Path $releaseDir $vsix)
-
-    # Copy VSIX into releases dir
-    New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
 
     Write-Host ""
     Write-Host "Base extension ready: $releaseDir\$vsix"
