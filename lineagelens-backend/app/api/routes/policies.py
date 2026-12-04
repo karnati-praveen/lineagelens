@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+import hmac
 import logging
-import os
 import uuid as uuid_pkg
 from typing import Annotated
 
@@ -11,14 +11,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import log_audit_event
+from app.core.config import Settings, get_settings
 from app.core.security import AuthContext, ensure_workspace_scope, require_role
 from app.db.models import Policy, RoutingPolicy
 from app.db.session import get_db_session
 from app.services.policy_version_service import append_version, list_versions, append_routing_version
-
-# Captured at module import time (correct for production).
-# Unit tests that need a different token should patch policies._BACKEND_INGEST_TOKEN directly.
-_BACKEND_INGEST_TOKEN = os.environ.get("BACKEND_INGEST_TOKEN", "")
 
 router = APIRouter(tags=["policies"])
 logger = logging.getLogger(__name__)
@@ -382,6 +379,7 @@ async def get_routing_policies_internal(
     workspace_id: str | None = None,
     provider: str | None = None,
     session: AsyncSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
 ) -> dict:
     """Internal endpoint used by the proxy to load routing policies.
 
@@ -392,12 +390,15 @@ async def get_routing_policies_internal(
     This endpoint is intentionally NOT under JWT auth — the proxy uses the
     same shared ingest token for both /ingest and this route.
     """
-    if not _BACKEND_INGEST_TOKEN:
+    expected_token = (settings.backend_ingest_token or "").strip()
+    if not expected_token:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Routing policy internal endpoint is not available (BACKEND_INGEST_TOKEN not configured).",
         )
-    if x_backend_token != _BACKEND_INGEST_TOKEN:
+    if not x_backend_token or not hmac.compare_digest(
+        x_backend_token.encode("utf-8"), expected_token.encode("utf-8")
+    ):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid backend token.")
 
     query = select(RoutingPolicy).where(RoutingPolicy.enabled.is_(True))
