@@ -40,6 +40,8 @@ _host_cert_cache: dict[str, tuple[bytes, bytes]] = {}
 
 
 def _is_internal_addr(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
     return (
         addr.is_private
         or addr.is_loopback
@@ -48,6 +50,20 @@ def _is_internal_addr(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bo
         or addr.is_multicast
         or addr.is_reserved
     )
+
+
+def _parse_literal_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """Parse standard or non-canonical (decimal/octal/hex/shorthand) literal IPs."""
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    # Catch non-canonical IPv4 forms (e.g. 2130706433, 0177.0.0.1, 0x7f.1, 127.1).
+    try:
+        packed = socket.inet_aton(host)
+        return ipaddress.IPv4Address(packed)
+    except OSError:
+        return None
 
 
 async def _resolve_and_validate_host(host: str) -> str | None:
@@ -62,17 +78,15 @@ async def _resolve_and_validate_host(host: str) -> str | None:
         host_lower = host_lower[1:-1]
     host_lower = host_lower.split("%")[0]
 
-    if host_lower in _BLOCKED_CONNECT_HOSTS:
+    if not host_lower or host_lower in _BLOCKED_CONNECT_HOSTS:
         return None
 
-    # Literal IP address — validate directly without a DNS call.
-    try:
-        addr = ipaddress.ip_address(host_lower)
+    # Literal IP address (canonical or decimal/octal/hex/shorthand) — validate without DNS.
+    addr = _parse_literal_ip(host_lower)
+    if addr is not None:
         if _is_internal_addr(addr):
             return None
-        return host_lower
-    except ValueError:
-        pass
+        return str(addr)
 
     # Hostname — resolve every address and reject if any is internal.
     try:
@@ -192,8 +206,11 @@ async def _parse_connect_request(
         return None
 
     host_port = parts[1].decode("ascii", errors="replace")
-    host, _, port_str = host_port.rpartition(":")
-    port = int(port_str) if port_str.isdigit() else 443
+    host, sep, port_str = host_port.rpartition(":")
+    if not sep or not port_str.isdigit():
+        port = -1
+    else:
+        port = int(port_str)
 
     proxy_auth_value = ""
     for _ in range(100):
@@ -630,6 +647,9 @@ def _assert_not_open_relay() -> None:
     (i.e. is network-reachable) AND PROXY_CONNECT_TOKEN is empty, meaning
     anyone on the network can proxy arbitrary connections through it.
     Loopback-only binds without a token are fine for local development.
+
+    Containerized deployments set PROXY_HOST=0.0.0.0 so published ports are
+    reachable; they MUST also configure PROXY_CONNECT_TOKEN (fail-closed).
     """
     loopback_prefixes = ("127.", "::1")
     is_loopback = PROXY_HOST in ("localhost",) or any(
