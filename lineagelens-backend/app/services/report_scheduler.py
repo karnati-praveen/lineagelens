@@ -24,7 +24,6 @@ def start_scheduler(session_factory) -> None:
 
 
 async def stop_scheduler() -> None:
-    global _SCHEDULER_TASK
     if _SCHEDULER_TASK and not _SCHEDULER_TASK.done():
         _SCHEDULER_TASK.cancel()
         await asyncio.gather(_SCHEDULER_TASK, return_exceptions=True)

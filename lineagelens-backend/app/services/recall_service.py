@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import uuid as uuid_pkg
 from dataclasses import dataclass, field
@@ -14,8 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import log_audit_event
 from app.db.models import ProvenanceRecord, RecallCampaign
 
-
-_VALID_QUARANTINE_STATUSES = {"active", "flagged", "quarantined", "cleared"}
+logger = logging.getLogger(__name__)
 
 # Cap on descendants returned per blast-radius query. Hitting the cap means the
 # graph was reachable and queried but the result was truncated — that must be

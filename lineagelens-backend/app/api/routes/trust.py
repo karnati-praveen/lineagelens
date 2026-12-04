@@ -16,7 +16,6 @@ from app.services.outcome_service import (
     _VALID_SOURCES,
     compute_durability,
     get_record_outcome_timeline,
-    ingest_git_outcome,
     record_outcome,
 )
 

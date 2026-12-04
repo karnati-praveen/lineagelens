@@ -17,7 +17,6 @@ logger = logging.getLogger(__name__)
 # hash vectors returns arbitrary neighbours. PART 3 #18: never present that as
 # semantic search; callers must check semantic_provider_active() and surface
 # `semantic_search_unavailable` instead of faking quality.
-_SEMANTIC_PROVIDERS = frozenset({"openai", "local"})
 
 SEMANTIC_UNAVAILABLE_WARNING = (
     "semantic_search_unavailable: no semantic embedding provider is configured "

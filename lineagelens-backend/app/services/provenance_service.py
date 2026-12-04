@@ -34,7 +34,7 @@ from app.services.integrity_service import (
     compute_record_hash,
 )
 from app.services.neo4j_service import Neo4jLineageService
-from app.services.risk_service import compute_risk_score
+from app.services.risk_service import RISK_LEVEL_RANGES, compute_risk_score
 
 
 logger = logging.getLogger(__name__)
@@ -759,26 +759,6 @@ def to_similarity(distance: object) -> float:
     return round(max(-1.0, min(1.0, similarity)), 6)
 
 
-def to_nullable_string(value: object) -> str | None:
-    if isinstance(value, str):
-        trimmed = value.strip()
-        return trimmed if trimmed else None
-
-    if value is None:
-        return None
-
-    text = str(value).strip()
-    return text if text else None
-
-
-_RISK_LEVEL_RANGES: dict[str, tuple[int, int]] = {
-    "critical": (85, 100),
-    "high": (65, 84),
-    "medium": (35, 64),
-    "low": (0, 34),
-}
-
-
 def build_workspace_record_filters(search: SearchRequest, workspace_id: str) -> list[object]:
     filters: list[object] = [ProvenanceRecord.workspace_id == workspace_id]
 
@@ -817,8 +797,8 @@ def build_workspace_record_filters(search: SearchRequest, workspace_id: str) -> 
     risk_level = getattr(search, "risk_level", None)
     if risk_level:
         level_lower = risk_level.strip().lower()
-        if level_lower in _RISK_LEVEL_RANGES:
-            lo, hi = _RISK_LEVEL_RANGES[level_lower]
+        if level_lower in RISK_LEVEL_RANGES:
+            lo, hi = RISK_LEVEL_RANGES[level_lower]
             filters.append(ProvenanceRecord.risk_score >= lo)
             filters.append(ProvenanceRecord.risk_score <= hi)
 

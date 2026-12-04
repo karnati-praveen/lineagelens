@@ -32,8 +32,6 @@ if _vector_search_active:
 else:
     _EMBEDDING_VECTOR_TYPE = JSON()
 
-EMBEDDING_VECTOR_DIMENSION = 256
-
 
 class ProvenanceRecord(Base):
     __tablename__ = "provenance_records"
