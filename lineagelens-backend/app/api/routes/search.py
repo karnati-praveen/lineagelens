@@ -20,6 +20,7 @@ from app.db.models import ProvenanceRecord, ProvenanceTag
 from app.db.session import get_db_session
 from app.schemas.provenance import SearchRequest, SearchResponse, SearchResultItem
 from app.services.provenance_service import search_provenance_records, serialize_provenance_record
+from app.services.risk_service import RISK_LEVEL_FLOORS
 
 
 router = APIRouter(tags=["search"])
@@ -137,10 +138,8 @@ async def get_search_facets(
         select(
             case(
                 (ProvenanceRecord.risk_score.is_(None), "unknown"),
-                (ProvenanceRecord.risk_score >= 80, "critical"),
-                (ProvenanceRecord.risk_score >= 60, "high"),
-                (ProvenanceRecord.risk_score >= 30, "medium"),
-                else_="low",
+                *[(ProvenanceRecord.risk_score >= floor, level) for level, floor in RISK_LEVEL_FLOORS[:-1]],
+                else_=RISK_LEVEL_FLOORS[-1][0],
             ).label("risk_level"),
             func.count(ProvenanceRecord.id).label("cnt"),
         )
