@@ -21,13 +21,15 @@ the real tamper signal.
 """
 
 import json
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, Callable, Mapping, Sequence
 
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.attestation import (
     KeyRecord,
+    load_registry_from_db,
     SignedAttestation,
     build_attestation,
     sign_attestation,
@@ -35,6 +37,7 @@ from app.core.attestation import (
 )
 from app.db.models import ProvenanceRecord, RecordLifecycleEvent, RecordEncryptionKey
 from app.services.integrity_service import (
+    ChainRow,
     compute_content_sha256,
     compute_prompt_sha256,
 )
@@ -281,3 +284,61 @@ def event_binds_record(event: RecordLifecycleEvent, record: ProvenanceRecord, ex
         )
     except (AttributeError, TypeError, ValueError):
         return False
+
+
+_EVENT_CHUNK = 500
+
+
+async def latest_events_for_records(
+    session: AsyncSession, workspace_id: str, record_uuids: Sequence[str]
+) -> dict[str, RecordLifecycleEvent]:
+    """Latest lifecycle event per record uuid via chunked IN-queries — one query
+    per 500 records instead of one per record."""
+    latest: dict[str, RecordLifecycleEvent] = {}
+    uuids = list(record_uuids)
+    for i in range(0, len(uuids), _EVENT_CHUNK):
+        result = await session.execute(
+            select(RecordLifecycleEvent)
+            .where(
+                RecordLifecycleEvent.workspace_id == workspace_id,
+                RecordLifecycleEvent.record_uuid.in_(uuids[i : i + _EVENT_CHUNK]),
+            )
+            .order_by(RecordLifecycleEvent.id.asc())
+        )
+        for event in result.scalars().all():
+            latest[event.record_uuid] = event  # ascending id: last write == latest
+    return latest
+
+
+async def build_lifecycle_validator(
+    session: AsyncSession,
+    workspace_id: str,
+    rows: Sequence[ChainRow],
+    content_sha256: Mapping[str, str | None],
+) -> Callable[[ChainRow], bool]:
+    """Return ``lifecycle_valid(row)`` for ``integrity_service.verify_chain_rows``.
+
+    A scrubbed row is valid iff its latest event has a genuine Ed25519 signature
+    (judged against the DB-backed key registry, so a revoked key is honoured)
+    AND the signed statement binds exactly this record (``event_binds_record``).
+    """
+    scrubbed = [r.uuid for r in rows if r.lifecycle_state in ("redacted", "deleted")]
+    if not scrubbed:
+        return lambda _row: False
+    events = await latest_events_for_records(session, workspace_id, scrubbed)
+    registry = await load_registry_from_db(session)
+
+    def _valid(row: ChainRow) -> bool:
+        event = events.get(row.uuid)
+        if event is None or not verify_event_signature(event, registry=registry):
+            return False
+        view = SimpleNamespace(
+            uuid=row.uuid,
+            workspace_id=row.workspace_id,
+            record_hash=row.record_hash,
+            prompt_sha256=row.prompt_sha256,
+            content_sha256=content_sha256.get(row.uuid),
+        )
+        return event_binds_record(event, view, "deletion" if row.lifecycle_state == "deleted" else "redaction")
+
+    return _valid

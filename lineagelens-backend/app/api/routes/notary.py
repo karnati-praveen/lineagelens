@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.mode_guard import require_non_solo, require_plan
 from app.core.security import AuthContext, get_current_auth_context, ensure_workspace_scope
 from app.db.models import ProvenanceRecord, EpochNotarization
 from app.db.session import get_db_session
@@ -15,7 +16,7 @@ from app.services.tsa_service import compute_merkle_root, request_rfc3161_timest
 router = APIRouter(prefix="/integrity", tags=["integrity", "notary"])
 logger = logging.getLogger(__name__)
 
-@router.post("/notarize")
+@router.post("/notarize", dependencies=[Depends(require_non_solo), Depends(require_plan("plus"))])
 async def notarize_epoch(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     auth: Annotated[AuthContext, Depends(get_current_auth_context)],
@@ -24,6 +25,9 @@ async def notarize_epoch(
     """
     Compute a Merkle root of all record hashes in the workspace and obtain an RFC 3161 Timestamp.
     This creates an EpochNotarization receipt proving the records existed at the time of notarization.
+
+    Fails closed (502) when no TSA is configured or the TSA does not grant a timestamp.
+    Plus/Max only, like /integrity/verify.
     """
     ensure_workspace_scope(auth, workspace_id)
 

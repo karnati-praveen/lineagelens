@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from types import SimpleNamespace
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
@@ -17,8 +16,7 @@ from app.core.security import (
     ensure_workspace_scope,
     get_current_auth_context,
 )
-from app.core.attestation import load_registry_from_db
-from app.db.models import ProvenanceRecord, RecordLifecycleEvent
+from app.db.models import ProvenanceRecord
 from app.db.session import get_db_session
 from app.services.integrity_service import (
     BREAK_HASH,
@@ -29,14 +27,11 @@ from app.services.integrity_service import (
     ChainVerdict,
     verify_chain_rows,
 )
-from app.services.record_lifecycle_service import event_binds_record, verify_event_signature
+from app.services.record_lifecycle_service import build_lifecycle_validator
 
 
 router = APIRouter(prefix="/integrity", tags=["integrity"])
 logger = logging.getLogger(__name__)
-
-_EVENT_CHUNK = 500
-
 
 def _message(verdict: ChainVerdict, row_uuid: str, lifecycle_state: str | None) -> str:
     if verdict.reason == BREAK_LIFECYCLE:
@@ -78,25 +73,6 @@ def _audit_details(verdict: ChainVerdict) -> dict:
     if verdict.reason == BREAK_HASH:
         return {"expected_hash": d.get("expected_hash"), "stored_hash": d.get("stored_hash")}
     return {"expected_prev": d.get("expected_prev"), "stored_prev": d.get("stored_prev")}
-
-
-async def _latest_events(session: AsyncSession, workspace_id: str, uuids: list[str]) -> dict[str, RecordLifecycleEvent]:
-    """Latest lifecycle event per record uuid, fetched in chunked IN-queries
-    (one query per 500 scrubbed records instead of one per record)."""
-    latest: dict[str, RecordLifecycleEvent] = {}
-    for i in range(0, len(uuids), _EVENT_CHUNK):
-        chunk = uuids[i : i + _EVENT_CHUNK]
-        res = await session.execute(
-            select(RecordLifecycleEvent)
-            .where(
-                RecordLifecycleEvent.workspace_id == workspace_id,
-                RecordLifecycleEvent.record_uuid.in_(chunk),
-            )
-            .order_by(RecordLifecycleEvent.id.asc())
-        )
-        for ev in res.scalars().all():
-            latest[ev.record_uuid] = ev  # ascending id: the last write wins == latest
-    return latest
 
 
 @router.get("/verify", dependencies=[Depends(require_non_solo), Depends(require_plan("plus"))])
@@ -168,23 +144,7 @@ async def verify_chain(
     ]
     content_sha = {str(r.uuid): r.content_sha256 for r in db_rows}
 
-    scrubbed = [r.uuid for r in rows if r.lifecycle_state in ("redacted", "deleted")]
-    events = await _latest_events(session, workspace_id, scrubbed) if scrubbed else {}
-    registry = await load_registry_from_db(session) if scrubbed else None
-
-    def _lifecycle_valid(row: ChainRow) -> bool:
-        event = events.get(row.uuid)
-        if event is None or not verify_event_signature(event, registry=registry):
-            return False
-        expected_type = "deletion" if row.lifecycle_state == "deleted" else "redaction"
-        record_view = SimpleNamespace(
-            uuid=row.uuid,
-            workspace_id=row.workspace_id,
-            record_hash=row.record_hash,
-            prompt_sha256=row.prompt_sha256,
-            content_sha256=content_sha[row.uuid],
-        )
-        return event_binds_record(event, record_view, expected_type)
+    _lifecycle_valid = await build_lifecycle_validator(session, workspace_id, rows, content_sha)
 
     verdict = verify_chain_rows(rows, _lifecycle_valid)
 

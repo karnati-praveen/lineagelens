@@ -10,10 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.attestation import get_public_key_hex, sign_detached, verify_detached
 from app.db.models import ProvenanceRecord
 from app.services.integrity_service import (
+    ChainRow,
     compute_prompt_sha256,
     sign_aibom,
     verify_aibom_signature,
+    verify_chain_rows,
 )
+from app.services.record_lifecycle_service import build_lifecycle_validator
 
 # Bumped to 1.1 with the addition of the Ed25519 (asymmetric) signature block.
 AIBOM_SCHEMA_VERSION = "1.1"
@@ -48,10 +51,6 @@ async def generate_aibom(
     entries: list[dict[str, Any]] = []
     model_counts: dict[str, int] = {}
     disclosed_count = 0
-    chain_ok = True
-    chain_break_uuid: str | None = None
-    expected_prev: str | None = None
-
     for record in records:
         model = record.model_name or "unknown"
         model_counts[model] = model_counts.get(model, 0) + 1
@@ -61,13 +60,6 @@ async def generate_aibom(
         prompt_sha = getattr(record, "prompt_sha256", None) or compute_prompt_sha256(record.prompt_messages)
         if prompt_sha is not None:
             disclosed_count += 1
-
-        # Verify chain linkage for records that have hashes
-        if chain_ok and record.record_hash is not None:
-            if record.prev_hash != expected_prev:
-                chain_ok = False
-                chain_break_uuid = str(record.uuid)
-            expected_prev = record.record_hash
 
         risk_reasons: list[str] = []
         pp = record.provenance_payload or {}
@@ -95,6 +87,42 @@ async def generate_aibom(
             }
         )
 
+    # `chain_verified` used to be a bare prev_hash-linkage walk: editing a
+    # record's content (hashes untouched) still reported it verified, and any
+    # date-filtered AI-BOM reported a false break at its first record. It now
+    # runs the same verification as /integrity/verify (hash recompute, prompt
+    # commitment, signed lifecycle events). A date range starts mid-chain, so
+    # linkage is anchored at the first record's own prev_hash and the scope is
+    # labelled "segment" — contiguity with earlier records is not claimed.
+    chained = [r for r in records if r.record_hash is not None]
+    chain_rows = [
+        ChainRow(
+            uuid=str(r.uuid),
+            workspace_id=r.workspace_id,
+            file_path=r.file_path,
+            inserted_code=r.inserted_code,
+            model_name=r.model_name,
+            prompt_sha256=r.prompt_sha256,
+            prompt_messages=r.prompt_messages,
+            timestamp_iso=r.timestamp_iso.isoformat(),
+            prev_hash=r.prev_hash,
+            record_hash=r.record_hash,
+            lifecycle_state=getattr(r, "lifecycle_state", None) or "active",
+        )
+        for r in chained
+    ]
+    is_segment = bool(date_from or date_to)
+    lifecycle_valid = await build_lifecycle_validator(
+        session, workspace_id, chain_rows, {str(r.uuid): getattr(r, "content_sha256", None) for r in chained}
+    )
+    verdict = verify_chain_rows(
+        chain_rows,
+        lifecycle_valid,
+        genesis_prev=chain_rows[0].prev_hash if (is_segment and chain_rows) else None,
+    )
+    chain_ok = verdict.ok
+    chain_break_uuid = verdict.first_break_uuid
+
     total = len(records)
     disclosure_pct = round(disclosed_count / total * 100, 1) if total > 0 else 0.0
 
@@ -105,6 +133,7 @@ async def generate_aibom(
         "disclosure_coverage_pct": disclosure_pct,
         "chain_verified": chain_ok,
         "chain_break_uuid": chain_break_uuid,
+        "chain_scope": "segment" if is_segment else "full",
     }
 
     payload: dict[str, Any] = {
@@ -154,5 +183,11 @@ def verify_aibom(payload: dict[str, Any]) -> dict[str, bool]:
 
     hmac_ok = bool(sig_block.get("value")) and verify_aibom_signature(canonical, sig_block["value"])
     ed = sig_block.get("ed25519") or {}
-    ed_ok = bool(ed.get("value")) and verify_detached(canonical.encode(), ed["value"])
+    # Resolve the verifying key by the signature's own key id (not "whichever key
+    # is loaded now") so rotation keeps old AI-BOMs verifiable and an unknown or
+    # revoked key does not verify. The embedded publicKeyHex is deliberately NOT
+    # used here — a document must not vouch for its own key.
+    ed_ok = bool(ed.get("value")) and verify_detached(
+        canonical.encode(), ed["value"], ed.get("publicKeyId") or "<missing>"
+    )
     return {"hmac": hmac_ok, "ed25519": ed_ok}

@@ -94,10 +94,32 @@ def sign_detached(data: bytes) -> tuple[str, str]:
     return sig.hex(), _get_public_key_id(private_key)
 
 
-def verify_detached(data: bytes, signature_hex: str) -> bool:
-    """Verify a detached Ed25519 signature over *data*. Returns False, never raises."""
+def verify_detached(
+    data: bytes,
+    signature_hex: str,
+    public_key_id: str | None = None,
+    *,
+    registry: dict[str, KeyRecord] | None = None,
+    at: datetime | None = None,
+) -> bool:
+    """Verify a detached Ed25519 signature over *data*. Returns False, never raises.
+
+    With ``public_key_id`` the verifying key is resolved from the registry
+    (env + current key, or ``registry``) by that id and its trust status at
+    ``at`` must be valid — so a document signed by a since-rotated key still
+    verifies, and one signed by an unknown key does not. Without an id it
+    verifies against the currently-loaded key (legacy behaviour).
+    """
     try:
-        pub_key = _load_private_key().public_key()
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+        if public_key_id is None:
+            pub_key = _load_private_key().public_key()
+        else:
+            record = (registry if registry is not None else _registry()).get(public_key_id)
+            if record is None or key_status_at(record, at) != "valid":
+                return False
+            pub_key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(record.public_key_hex))
         pub_key.verify(bytes.fromhex(signature_hex), data)
         return True
     except Exception:
@@ -209,21 +231,50 @@ def _registry_clear_cache() -> None:
     _registry.cache_clear()
 
 
-def key_status_at(record: KeyRecord, at: datetime | None) -> str:
-    """Return the key's trust status at time *at*: valid | not_yet_valid | expired | compromised | retired."""
-    if record.status == "retired":
+def evaluate_key_status(status, moment, compromised_at, valid_from, valid_until) -> str:
+    """Pure decision tree for a key's trust status at ``moment``.
+
+    Generic over any totally-ordered timestamp type (``datetime`` in
+    production, ``int`` under the CrossHair/Z3 proofs in tests/proofs). ``None``
+    means "no bound". Precedence: retired > compromised > not_yet_valid >
+    expired > valid. A key is valid on the CLOSED interval [valid_from,
+    valid_until] and compromised from ``compromised_at`` inclusive. A key whose
+    status says ``compromised`` but carries no timestamp is compromised for all
+    time (fail closed) — it used to evaluate as ``valid``.
+
+    The standalone verifier carries a byte-for-byte copy of this function
+    (lineagelens_verifier.verify.evaluate_key_status); tests/proofs proves them
+    equal for all inputs.
+    """
+    if status == "retired":
         return "retired"
-    compromised = _parse_ts(record.compromised_at)
-    moment = at or datetime.now(tz=UTC)
-    if compromised is not None and moment >= compromised:
+    if status == "compromised" and compromised_at is None:
         return "compromised"
-    vf = _parse_ts(record.valid_from)
-    vu = _parse_ts(record.valid_until)
-    if vf is not None and moment < vf:
+    if compromised_at is not None and moment >= compromised_at:
+        return "compromised"
+    if valid_from is not None and moment < valid_from:
         return "not_yet_valid"
-    if vu is not None and moment > vu:
+    if valid_until is not None and moment > valid_until:
         return "expired"
     return "valid"
+
+
+def key_status_at(record: KeyRecord, at: datetime | None) -> str:
+    """Return the key's trust status at time *at*: valid | not_yet_valid | expired | compromised | retired.
+
+    A naive *at* is interpreted as UTC (comparing it to the tz-aware bounds
+    used to raise TypeError).
+    """
+    moment = at or datetime.now(tz=UTC)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return evaluate_key_status(
+        record.status,
+        moment,
+        _parse_ts(record.compromised_at),
+        _parse_ts(record.valid_from),
+        _parse_ts(record.valid_until),
+    )
 
 
 def verify_attestation_detailed(
@@ -379,6 +430,30 @@ async def revoke_key(
     row.revoked_by = revoked_by
     await session.flush()
     return row
+
+
+async def verify_attestation_with_db_registry(
+    session,
+    signed: SignedAttestation,
+    *,
+    at: datetime | None = None,
+) -> dict:
+    """Verify *signed* against the merged DB + env + current-key registry.
+
+    ``verify_attestation`` consults only the env registry, so a key revoked at
+    runtime via POST /admin/keys/{id}/revoke would keep verifying. Returns the
+    ``verify_attestation_detailed`` dict plus ``publicKeyHex``: the key that
+    actually verified (the registry's entry for the signature's key id), not
+    whichever key happens to be loaded now.
+    """
+    registry = await load_registry_from_db(session)
+    detail = verify_attestation_detailed(signed, at=at, registry_override=registry)
+    record = registry.get(signed.public_key_id)
+    try:
+        detail["publicKeyHex"] = record.public_key_hex if record is not None else get_public_key_hex()
+    except Exception:
+        detail["publicKeyHex"] = None
+    return detail
 
 
 # ── Customer-controlled countersignature (PART 5 #57, partial) ───────────────

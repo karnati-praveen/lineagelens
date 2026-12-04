@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.attestation import SignedAttestation, get_public_key_hex, verify_attestation
+from app.core.attestation import SignedAttestation, verify_attestation_with_db_registry
 from app.core.security import AuthContext, get_current_auth_context
 from app.db.models import Attestation
 from app.db.session import get_db_session
@@ -51,15 +51,16 @@ async def verify_attestation_endpoint(
         signature=att.signature,
         public_key_id=att.public_key_id,
     )
-    valid = verify_attestation(signed)
+    verdict = await verify_attestation_with_db_registry(session, signed)
 
     # Safe fields only — workspace_id, subject_id, prev_hash, subject_type,
     # created_at are deliberately excluded from the unauthenticated response.
     return {
         "id": str(att.public_ref),
-        "valid": valid,
+        "valid": verdict["valid"],
+        "key_status": verdict["keyStatus"],
         "public_key_id": att.public_key_id,
-        "public_key_hex": get_public_key_hex(),
+        "public_key_hex": verdict["publicKeyHex"],
     }
 
 
@@ -86,13 +87,14 @@ async def get_attestation(
         signature=att.signature,
         public_key_id=att.public_key_id,
     )
-    valid = verify_attestation(signed)
+    verdict = await verify_attestation_with_db_registry(session, signed)
 
     return {
         "id": str(att.public_ref),
-        "valid": valid,
+        "valid": verdict["valid"],
+        "key_status": verdict["keyStatus"],
         "public_key_id": att.public_key_id,
-        "public_key_hex": get_public_key_hex(),
+        "public_key_hex": verdict["publicKeyHex"],
         "subject_type": att.subject_type,
         "subject_id": att.subject_id,
         "workspace_id": att.workspace_id,

@@ -116,11 +116,18 @@ def _step_verify_offline(capsule_bytes: bytes | None) -> DrillStepResult:
             "lineagelens-verifier is not installed (pip install -e lineagelens-verifier/)",
         )
 
+    # The drill rehearses "can the capsule THIS deployment just built be verified
+    # offline?", so the deployment's own signing key is the legitimate trust
+    # anchor. (A capsule's embedded keyRegistry must never vouch for itself.)
+    from app.core.attestation import get_current_public_key_id, get_public_key_hex
+
+    anchors = {get_current_public_key_id(): get_public_key_hex()}
+
     with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as fh:
         fh.write(capsule_bytes)
         path = fh.name
     try:
-        result = verify_capsule(path)
+        result = verify_capsule(path, trusted_keys=anchors)
         if result.status in (STATUS_VALID, STATUS_VALID_WITH_REDACTIONS):
             return DrillStepResult(STEP_VERIFY_OFFLINE, PASSED, f"verifier reported: {result.status}")
         return DrillStepResult(
