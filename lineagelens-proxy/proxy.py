@@ -658,7 +658,15 @@ async def proxy_request(request: Request, path: str) -> Response:
     if provider == "unknown":
         # Never forward client credentials when the provider is unrecognized — fail closed.
         headers = {k: v for k, v in headers.items() if k.lower() not in _SENSITIVE_HEADERS}
-        return Response(content="Unknown provider for this path", status_code=400)
+        return Response(
+            content=(
+                f"LineageLens proxy: unknown provider for path /{safe_path}. "
+                "Point OpenAI-compatible clients at http://<proxy>:8788/v1 "
+                "(not the bare host), Anthropic clients at http://<proxy>:8788, "
+                "and Gemini clients at http://<proxy>:8788 with their /v1beta paths."
+            ),
+            status_code=400,
+        )
 
     url = _build_upstream_url_for_provider(provider, safe_path, request.url.query)
 
