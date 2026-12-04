@@ -16,7 +16,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 
-from app.core.security import AuthContext, ensure_workspace_scope, get_current_auth_context, require_admin
+from app.core.security import AuthContext, get_current_auth_context, require_admin
 
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
@@ -25,6 +25,26 @@ router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 _BLOCKED_WEBHOOK_NAMES = frozenset({
     "localhost", "ip6-localhost", "ip6-loopback", "broadcasthost", "0.0.0.0",
 })
+
+
+def _ip_is_blocked(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """True for any address a webhook must never reach.
+
+    Uses ``is_global`` (which also rejects CGNAT 100.64/10, benchmarking, ULA,
+    documentation and other reserved ranges that is_private misses) and unwraps
+    IPv4 addresses smuggled inside IPv6 (``::ffff:127.0.0.1``, 6to4, Teredo).
+    """
+    if isinstance(addr, ipaddress.IPv6Address):
+        embedded: list[ipaddress.IPv4Address] = []
+        if addr.ipv4_mapped is not None:
+            embedded.append(addr.ipv4_mapped)
+        if addr.sixtofour is not None:
+            embedded.append(addr.sixtofour)
+        if addr.teredo is not None:
+            embedded.extend(addr.teredo)
+        if any(_ip_is_blocked(e) for e in embedded):
+            return True
+    return (not addr.is_global) or addr.is_multicast or addr.is_unspecified
 
 
 async def _validate_webhook_url_no_ssrf(url: str) -> None:
@@ -54,13 +74,7 @@ async def _validate_webhook_url_no_ssrf(url: str) -> None:
     # Check bare IP literals first.
     try:
         addr = ipaddress.ip_address(host)
-        if (
-            addr.is_private
-            or addr.is_loopback
-            or addr.is_link_local
-            or addr.is_multicast
-            or addr.is_unspecified
-        ):
+        if _ip_is_blocked(addr):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Webhook URL must not target private, loopback, or reserved addresses.",
@@ -84,14 +98,8 @@ async def _validate_webhook_url_no_ssrf(url: str) -> None:
     for _family, _type, _proto, _canonname, sockaddr in infos:
         ip_str = sockaddr[0]
         try:
-            addr = ipaddress.ip_address(ip_str)
-            if (
-                addr.is_private
-                or addr.is_loopback
-                or addr.is_link_local
-                or addr.is_multicast
-                or addr.is_unspecified
-            ):
+            addr = ipaddress.ip_address(ip_str.split("%", 1)[0])
+            if _ip_is_blocked(addr):
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail="Webhook URL resolves to a private or reserved address.",
@@ -252,9 +260,24 @@ async def trigger_webhooks(
     }
     body_bytes = json.dumps(event_payload, separators=(",", ":")).encode("utf-8")
 
-    async with httpx.AsyncClient(timeout=5.0) as client:
+    # Redirects are never followed and ambient proxy env vars are ignored: a
+    # registered public URL must not be able to bounce delivery to an internal
+    # address.
+    async with httpx.AsyncClient(timeout=5.0, follow_redirects=False, trust_env=False) as client:
         for webhook in eligible:
             signature = _sign_payload(webhook.secret, body_bytes)
+            try:
+                # Re-validate at delivery: DNS may have changed since registration
+                # (rebinding) and stored configs may predate this check.
+                await _validate_webhook_url_no_ssrf(webhook.url)
+            except HTTPException as exc:
+                logger.warning(
+                    "Webhook delivery blocked by SSRF check: id=%s workspace=%s reason=%s",
+                    webhook.id,
+                    workspace_id,
+                    exc.detail,
+                )
+                continue
             try:
                 response = await client.post(
                     webhook.url,
