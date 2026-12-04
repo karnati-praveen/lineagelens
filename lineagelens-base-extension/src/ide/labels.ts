@@ -11,6 +11,19 @@ export function sourceLabel(source: CaptureSource): string {
   return source === 'ai' ? '🤖 AI' : source === 'paste' ? '📋 Paste' : '❓ Unknown';
 }
 
+/** Human label for a capture's review state. */
+export function reviewLabel(state: ReviewState | undefined, capitalize = false): string {
+  let label: string;
+  switch (state) {
+    case 'reviewed': label = 'reviewed'; break;
+    case 'needs_changes': label = 'needs changes'; break;
+    case 'rejected': label = 'rejected'; break;
+    case 'accepted': label = 'accepted'; break;
+    default: label = 'unreviewed'; break;
+  }
+  return capitalize ? label.charAt(0).toUpperCase() + label.slice(1) : label;
+}
+
 function originPrefix(source: CaptureSource): string {
   return source === 'ai' ? 'AI capture' : source === 'paste' ? 'Pasted capture' : 'Capture';
 }

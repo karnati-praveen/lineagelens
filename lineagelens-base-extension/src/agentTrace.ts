@@ -46,7 +46,6 @@ export function captureToAgentTraceDoc(
   workspaceId: string,
   exportedAt: string,
 ): Record<string, unknown> {
-  const contributorType = deriveContributorType(record.confidence, false);
   // Easy Mode has no tool/model data; contributor.type is based on source.
   // source === 'ai' means a known AI extension was active during insertion.
   const effectiveType: 'human' | 'ai' | 'mixed' | 'unknown' =
@@ -56,7 +55,7 @@ export function captureToAgentTraceDoc(
 
   // cursor_line is not available in Easy Mode; start_line defaults to 1.
   const startLine = 1;
-  const endLine = Math.max(1, record.linesAdded);
+  const endLine = Math.max(1, Number.isFinite(record.linesAdded) ? Math.floor(record.linesAdded) : 1);
 
   const contributor: Record<string, unknown> = { type: effectiveType };
   // model_id: Easy Mode cannot identify the model; omit rather than invent.

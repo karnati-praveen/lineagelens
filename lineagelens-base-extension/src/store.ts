@@ -109,7 +109,6 @@ async function getOrCreateStoreKey(context: vscode.ExtensionContext): Promise<Bu
 export class CaptureStore {
   private storePath: string;
   private records: CaptureRecord[] = [];
-  private maxCaptures: number;
   private key: Buffer | null;
   private _saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   // Tail of the serialized write chain. flush() awaits this so callers (and
@@ -127,7 +126,6 @@ export class CaptureStore {
       fs.mkdirSync(dir, { recursive: true });
     }
     this.storePath = path.join(dir, STORE_FILE);
-    this.maxCaptures = vscode.workspace.getConfiguration('lineagelensBase').get('maxStoredCaptures', 1000);
     this.key = key ?? null;
     this.load();
   }
@@ -361,8 +359,8 @@ export class CaptureStore {
     this.records.unshift(record);
     // Re-read the cap on each insert so a user changing the setting takes
     // effect immediately instead of requiring an extension reload.
-    const cap = vscode.workspace.getConfiguration('lineagelensBase').get<number>('maxStoredCaptures', 1000);
-    this.maxCaptures = cap;
+    const rawCap = vscode.workspace.getConfiguration('lineagelensBase').get<number>('maxStoredCaptures', 1000);
+    const cap = Number.isFinite(rawCap) ? Math.max(1, Math.floor(rawCap)) : 1000;
     if (this.records.length > cap) {
       this.records = this.records.slice(0, cap);
     }
@@ -380,44 +378,6 @@ export class CaptureStore {
 
   getById(id: string): CaptureRecord | undefined {
     return this.records.find(r => r.id === id);
-  }
-
-  /**
-   * Move one or more records by `draggedIds` relative to `targetId`.
-   *
-   * targetId === null      → move to top of the list
-   * targetId === undefined → move to bottom (dropped on empty space)
-   * targetId === <id>      → insert immediately before that record
-   *
-   * When `targetId` is one of the dragged ids the drop target's original
-   * position is used as the insertion point so the order stays intuitive.
-   */
-  reorder(draggedIds: string[], targetId: string | null | undefined): void {
-    const idSet = new Set(draggedIds);
-    const dragged = draggedIds
-      .map(id => this.records.find(r => r.id === id))
-      .filter((r): r is CaptureRecord => r !== undefined);
-    if (dragged.length === 0) { return; }
-
-    const rest = this.records.filter(r => !idSet.has(r.id));
-
-    if (targetId === null) {
-      // Dropped on the header — move to top.
-      this.records = [...dragged, ...rest];
-    } else if (targetId === undefined) {
-      // Dropped on empty space — move to bottom.
-      this.records = [...rest, ...dragged];
-    } else {
-      let idx = rest.findIndex(r => r.id === targetId);
-      if (idx === -1) {
-        // targetId was one of the dragged items — compute its original position
-        // among the non-dragged items so we insert where it originally sat.
-        const originalIdx = this.records.findIndex(r => r.id === targetId);
-        idx = this.records.slice(0, originalIdx).filter(r => !idSet.has(r.id)).length;
-      }
-      this.records = [...rest.slice(0, idx), ...dragged, ...rest.slice(idx)];
-    }
-    this.save();
   }
 
   /** Remove a single record by id. Returns true if a record was removed. */

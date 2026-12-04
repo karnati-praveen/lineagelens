@@ -594,11 +594,6 @@ export class CaptureService {
     }
   }
 
-  /** @deprecated use updateStatusBar() */
-  refreshStatusBar(): void {
-    this.updateStatusBar();
-  }
-
   dispose(): void {
     if (this._disposed) { return; }
     this._disposed = true;
