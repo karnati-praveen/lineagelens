@@ -1,0 +1,6 @@
+# Optional formal-verification & property-based testing dependencies for tests/proofs/
+# Install alongside requirements.txt + requirements-dev.txt:
+#   pip install -r requirements-proofs.txt
+crosshair-tool==0.0.116
+z3-solver==5.4.2.0
+hypothesis==6.167.1

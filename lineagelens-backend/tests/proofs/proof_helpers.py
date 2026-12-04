@@ -1,8 +1,17 @@
 """Shared seed helpers for the trust-core regression / proof tests."""
 from __future__ import annotations
 
+import sys
 import uuid as _uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+# Prefer the sibling lineagelens-verifier checkout over any globally installed copy.
+_VERIFIER_DIR = Path(__file__).resolve().parents[3] / "lineagelens-verifier"
+if _VERIFIER_DIR.is_dir():
+    _verifier_str = str(_VERIFIER_DIR)
+    if _verifier_str not in sys.path:
+        sys.path.insert(0, _verifier_str)
 
 from app.db.models import ProvenanceRecord
 from app.services.integrity_service import (
@@ -12,8 +21,12 @@ from app.services.integrity_service import (
 )
 
 
-def seed_chain(db_query, workspace_id: str, n: int = 3, *, prompts: bool = True) -> list[dict]:
-    """Insert ``n`` hash-chained records (oldest first). Returns [{uuid, hash}]."""
+def seed_chain(
+    db_query, workspace_id: str, n: int = 3, *, prompts: bool = True, ages_days: list[float] | None = None
+) -> list[dict]:
+    """Insert ``n`` hash-chained records (oldest first). Returns [{uuid, hash}].
+
+    ``ages_days`` (len n, oldest first) places each record that many days in the past."""
 
     async def _run(session):
         out: list[dict] = []
@@ -27,7 +40,7 @@ def seed_chain(db_query, workspace_id: str, n: int = 3, *, prompts: bool = True)
                 uuid=rid,
                 workspace_id=workspace_id,
                 file_path=f"f{i}.py",
-                timestamp_iso=base + timedelta(minutes=i),
+                timestamp_iso=(datetime.now(UTC) - timedelta(days=ages_days[i])) if ages_days else base + timedelta(minutes=i),
                 inserted_code=code,
                 provenance_payload={"k": i},
                 prompt_messages=prompt,

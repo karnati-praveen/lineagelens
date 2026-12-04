@@ -20,10 +20,10 @@ pytest.importorskip("lineagelens_verifier")
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+from proof_helpers import seed_chain
 from lineagelens_verifier import verify as V
 from app.core.attestation import get_current_public_key_id, get_public_key_hex
 from app.services.capsule_service import CapsuleBuildOptions, build_capsule
-from proof_helpers import seed_chain
 
 
 def _anchor():
