@@ -11,7 +11,7 @@ The capture layer, provenance record schema, agent adapter system, and backend a
 The system supports four operating modes:
 
 - **Base** — VS Code extension only, local-only storage, no backend required.
-- **Lite** — single Docker container, SQLite storage, basic dashboard. No Postgres required.
+- **Lite** — two Docker containers (backend + proxy), SQLite storage, basic dashboard. No Postgres required.
 - **Plus** — backend-backed storage with PostgreSQL, full governance dashboard, no Neo4j.
 - **Max** — full backend with PostgreSQL, Neo4j lineage, and vector search.
 
@@ -20,14 +20,12 @@ The system supports four operating modes:
 ## 2. Main Runtime Pieces
 
 - `lineagelens-proxy/proxy.py` — the **universal LLM proxy** (port 8788, CONNECT tunnel 8789). The primary full-fidelity capture path: forwards traffic untouched while parsing each provider's native tool-calling protocol, and runs the request classifier / dynamic model routing (`classifier.py`, `pricing.py`, `routing_cache.py`).
-- `lineagelens-src/proxy.ts` — the extension-side **local proxy sidecar** that contributes recent request/response pairs for correlation; it classifies captures as `full`, `metadata_only`, `tunnel_only`, or `unavailable`.
-- `lineagelens-src/correlation.ts` — matches qualifying insertions to recent proxy request/response pairs.
-- `lineagelens-src/eventSchema.ts` — defines the provider-agnostic provenance event contract.
-- `lineagelens-src/provenance.ts` — defines the provenance record shape, AST normalization, and deterministic local embeddings.
-- `lineagelens-src/agentAdapters/*` — detects agent/tool context for Cursor, Claude Code, Aider, Copilot, Codeium, Continue, Cody, Amazon Q, Gemini CLI, Codex CLI, and a legacy heuristic fallback.
-- `lineagelens-src/storage/*` — switches between local and backend storage services.
-- `lineagelens-src/lightweightRecord.ts` — editor-free record builder for CLI, scripts, and CI jobs.
-- `lineagelens-backend/app/*` — provides auth, ingest, search, explain, insights, and WebSocket capture APIs.
+- `lineagelens-base-extension/src/capture.ts` — editor text-change and filesystem watcher that detects qualifying AI insertions (4+ lines) and produces `file_diff` records.
+- `lineagelens-base-extension/src/store.ts` — encrypted local capture store (`globalState` / AES-256-GCM) with hash-chain linking.
+- `lineagelens-base-extension/src/sync/*` — outbox sync to the backend when `lineagelensBase.backendUrl` is configured, plus `/proxy-health` polling for Easy/Power mode status.
+- `lineagelens-base-extension/src/evidence/*` — offline Evidence Capsule export and standalone verification helpers.
+- `lineagelens-backend/app/*` — provides auth, ingest, search, explain, insights, integrity, and WebSocket/HTTP capture APIs.
+- `lineagelens-verifier/` — standalone offline Evidence Capsule verifier (`lineagelens-verify`).
 
 ---
 
@@ -105,21 +103,15 @@ The normalized event schema keeps records portable across providers, editors, an
 
 ### Local Storage
 
-`lineagelens-src/storage/LocalStorageService.ts` keeps records in a JSON file.
+`lineagelens-base-extension/src/store.ts` keeps records in VS Code `globalStorageUri` (`captures.json`, AES-256-GCM encrypted with a key stored in VS Code `SecretStorage`).
 
-- Search uses local keyword scoring with path-aware filters.
-- Explanations default to a template and can optionally call a local Ollama endpoint.
-- Local lineage is derived from previous records in the same file and from AST-token similarity.
+- Captures file path, inserted code, line count, confidence, source heuristic, and hash-chain links.
+- Exports portable JSON, Agent Trace JSONL, PR Markdown summaries, and `.llcapsule` Evidence Capsules.
 - Default mode for Base. No backend required.
 
 ### Backend Storage
 
-`lineagelens-src/storage/BackendStorageService.ts` sends records to the FastAPI backend.
-
-- WebSocket ingest is attempted first.
-- HTTP ingest is the fallback if WebSocket transport fails.
-- Tokens are stored securely and refreshed before expiry.
-- The backend expects workspace-scoped auth and a valid API version header.
+`lineagelens-base-extension/src/sync/outbox.ts` (for editor `file_diff` captures) and `lineagelens-proxy/ingest.py` (for full prompt + model captures) send records to the FastAPI backend (`POST /ingest`).
 
 ### Backend API Endpoints
 
@@ -135,7 +127,7 @@ The normalized event schema keeps records portable across providers, editors, an
 - `GET /integrity/verify`, `POST /integrity/aibom` (Plus/Max — hash-chain verification + signed AI-BOM)
 - `GET /policies/routing`, `PUT /policies/routing` (dynamic model-routing policies)
 
-(Not exhaustive — see [`../lineagelens-prafea`](../lineagelens-prafea) for the full route reference.)
+(See [`api-reference.md`](api-reference.md) for the full endpoint reference.)
 
 ---
 
@@ -235,8 +227,9 @@ Subsystems added since the original capture/correlation core:
 - **Provenance hash chain** (`integrity_service.py`, `GET /integrity/verify`) — Plus/Max only; each
   record is SHA-256 hashed and linked to its predecessor (`record_hash`/`prev_hash`) for
   tamper evidence. Solo/Lite leaves the columns NULL.
-- **AI Bill of Materials** (`aibom_service.py`, `POST /integrity/aibom`) — Plus/Max; an HMAC-signed
-  workspace summary (percent AI-authored, per-model breakdown, disclosure coverage, chain status).
+- **AI Bill of Materials** (`aibom_service.py`, `POST /integrity/aibom`) — Plus/Max; a dual-signed
+  workspace summary (HMAC-SHA256 + Ed25519 asymmetric signature and public key) reporting percent
+  AI-authored, per-model breakdown, disclosure coverage, and chain status, verifiable offline.
 - **Agent Trace interchange** (`agent_trace_service.py`, `/export/agent-trace`, `/import/agent-trace`)
   — portable cursor/agent-trace 0.1.0 export/import; the Base extension can also export it offline.
 - **Field-level encryption** (`core/encryption.py`) — Fernet-encrypts sensitive columns (GitHub

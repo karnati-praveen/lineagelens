@@ -48,7 +48,6 @@ This document is the human-readable companion to [`lineagelens-config/tiers.json
 - Does **not** capture the prompt sent to the AI or the model name (no proxy).
 
 **Known limitations:**
-- No inline CodeLens blame (planned).
 - No prompt or model attribution without a proxy.
 
 **Package target:** `lineagelens-releases/base/`
@@ -65,7 +64,7 @@ This document is the human-readable companion to [`lineagelens-config/tiers.json
 
 **What it adds over Base:**
 - Full proxy capture: prompt, model, file, status, risk score, timestamp.
-- SQLite backend — single Docker container, no external database.
+- SQLite backend — backend + proxy containers, no external database.
 - Basic dashboard at `http://localhost:8787/dashboard`.
 - First-boot setup wizard at `http://localhost:8787/setup`.
 - All 11 adapter detectors (Claude Code, Codex CLI, Gemini CLI, Goose, VS Code editors, Continue).
@@ -192,8 +191,6 @@ These features are **not yet shipped** in any tier:
 |---|---|---|
 | Aider adapter | Lite+ | Git-log + `.aider.chat.history.md` fingerprinting |
 | Cline / Roo Code adapter | Lite+ | XML tool format parser |
-| CodeLens inline blame | Base+ | Shows AI attribution inline in editor |
 | Git line-range attribution | Plus+ | Commit SHA ↔ line-range; blame drifts on edits today |
 | Mandatory secret redaction | Plus+ | Prompts stored raw by default; opt-in only |
 | Real embedding provider default | Max | `hash` default produces meaningless semantic search |
-| AI-BOM asymmetric signing (Ed25519) | Plus+ | Current v1 uses HMAC-SHA256; asymmetric upgrade planned |

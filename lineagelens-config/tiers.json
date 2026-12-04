@@ -38,8 +38,8 @@
     "notes": [
       "Captures filePath, insertedCode, linesAdded, confidence, and source only.",
       "Does NOT capture the prompt sent to the AI or the model name.",
-      "No CodeLens inline blame — planned for a future release.",
-      "All data stays in VS Code globalState on the developer's machine.",
+      "Includes CodeLens inline badges, gutter highlights, file AI timeline, and offline Evidence Capsules.",
+      "All data stays in VS Code globalState on the developer's machine (AES-256-GCM encrypted).",
       "Extension package ID: karnatipraveen.lineagelens-base."
     ],
     "provenanceIntegrity": false,
@@ -92,7 +92,7 @@
       "lineagelens-scripts/quickstart-lite.sh"
     ],
     "notes": [
-      "Single Docker container — backend + proxy only.",
+      "Two Docker containers (backend + proxy) — SQLite storage, no external database.",
       "SQLite file stored in ./data/lineagelens.db — no Postgres required.",
       "Search is keyword-only (no vector/semantic search).",
       "Small local deployment tier: full prompt, model, file, risk, and provenance locally.",

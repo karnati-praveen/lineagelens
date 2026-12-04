@@ -222,7 +222,7 @@ at the cost of hard failing instead of degrading gracefully.
 
 The default rate limiter (`InMemoryRateLimiter`) is **process-local**. This means:
 
-- In a single-container deployment (the standard deployment), it works correctly.
+- In a single-replica deployment (the standard deployment), it works correctly.
 - If you run multiple backend replicas behind a load balancer, each replica tracks its own
   counter independently — a single client can make N×limit requests by hitting N replicas.
 
@@ -243,8 +243,8 @@ REDIS_URL=redis://redis:6379/0
 ```
 
 Add a Redis service to your compose file, then restart the backend. The backend auto-detects
-`REDIS_URL` at startup and switches to the shared Redis limiter. See the [Redis Rate Limiter](#)
-section in the codebase for details (`lineagelens-backend/app/core/rate_limit_redis.py`).
+`REDIS_URL` at startup and switches to the shared Redis limiter (see
+`lineagelens-backend/app/core/rate_limit_redis.py`).
 
 The in-memory limiter remains the default — zero dependencies for a single-replica deployment.
 
@@ -267,7 +267,8 @@ The in-memory limiter remains the default — zero dependencies for a single-rep
 | `BACKEND_INGEST_TOKEN` | _(required)_ | JWT used by the proxy to POST to `/ingest` |
 | `PROXY_WORKSPACE_ID` | `proxy-capture` | Workspace ID assigned to proxy-captured records |
 | `PROXY_PORT` | `8788` | Port the HTTP proxy listens on |
-| `PROXY_HOST` | `0.0.0.0` | Bind address |
+| `PROXY_HOST` | `127.0.0.1` (`0.0.0.0` in Docker/K8s) | Bind address (requires `PROXY_CONNECT_TOKEN` when non-loopback) |
+| `PROXY_CONNECT_TOKEN` | _(empty)_ | Bearer token for `Proxy-Authorization` on the CONNECT tunnel; required when `PROXY_HOST` is non-loopback |
 | `PROXY_MAX_BODY_BYTES` | `2000000` | Maximum request body the proxy will accept |
 | `PROXY_REDACT_PATTERNS` | _(empty)_ | Comma-separated regex patterns redacted from captured content before ingest. Example: `Bearer [A-Za-z0-9._-]+,sk-[A-Za-z0-9]+` |
 | `PROXY_CONNECT_PORT` | `8789` | Port the HTTPS CONNECT tunnel server listens on |

@@ -14,7 +14,7 @@ Artifact target:
 
 ## LineageLens Lite
 
-- Single Docker container, SQLite storage. No Postgres required.
+- Two Docker containers (backend + proxy), SQLite storage. No Postgres required.
 - First-boot setup wizard — admin account created in the browser.
 - Transparent proxy capture at `localhost:8788` with all 11 adapter detectors.
 - Best for small teams on a $5 VPS or a spare laptop.
@@ -38,7 +38,7 @@ Artifacts:
 - `lineagelens-plus-<version>.zip`
 - `lineagelens-deploy/docker-compose.plus.yml`
 - `lineagelens-deploy/.env.plus.example`
-- `docs/native-backend.md`
+- `lineagelens-docs/native-backend.md`
 - `lineagelens-scripts/run-backend-native.ps1`
 - `lineagelens-scripts/test-backend-native.ps1`
 
@@ -52,7 +52,7 @@ Artifacts:
 - `lineagelens-max-<version>.zip`
 - `lineagelens-deploy/docker-compose.max.yml`
 - `lineagelens-deploy/.env.max.example`
-- `docs/native-backend.md`
+- `lineagelens-docs/native-backend.md`
 - `lineagelens-scripts/run-backend-native.ps1`
 - `lineagelens-scripts/test-backend-native.ps1`
 
@@ -73,4 +73,4 @@ NPM wrappers (canonical names):
 - `npm run package:plus` (alias: `npm run ship:plus`)
 - `npm run package:max` (alias: `npm run ship:max`)
 
-For the exact end-to-end commands, see [SHIP_PRODUCTS_COMMANDS.md](../SHIP_PRODUCTS_COMMANDS.md).
+For the exact end-to-end commands, see [SHIP_PRODUCTS_COMMANDS.md](SHIP_PRODUCTS_COMMANDS.md).

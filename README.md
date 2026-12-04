@@ -45,8 +45,8 @@ With LineageLens:     prompt="add rate limiting…" model=claude-opus-4-5 file=a
 |---|---|---|---|---|
 | **Easy (Base)** | Anyone — zero setup, local or backend-synced | VS Code global state / backend | No — file + lines only | `code --install-extension karnatipraveen.lineagelens-base` |
 | **Power (Lite)** | Solo dev or team ≤ 10, single box | SQLite + Docker | Yes | macOS/Linux: `bash lineagelens-scripts/quickstart-lite.sh` · Windows: `.\lineagelens-scripts\quickstart-lite.ps1` |
-| **Power (Plus)** | Teams 10–100, governance + CI gate | PostgreSQL | Yes | macOS/Linux: `bash lineagelens-scripts/quickstart-plus.sh` · Windows: see PS1 |
-| **Power (Max)** | Compliance, graph lineage, SSO | PostgreSQL + Neo4j + pgvector | Yes | macOS/Linux: `bash lineagelens-scripts/quickstart-max.sh` · Windows: see PS1 |
+| **Power (Plus)** | Teams 10–100, governance + CI gate | PostgreSQL | Yes | macOS/Linux (or Windows Git Bash / WSL): `bash lineagelens-scripts/quickstart-plus.sh` |
+| **Power (Max)** | Compliance, graph lineage, SSO | PostgreSQL + Neo4j + pgvector | Yes | macOS/Linux (or Windows Git Bash / WSL): `bash lineagelens-scripts/quickstart-max.sh` |
 
 The full tier capability matrix is the single source of truth in
 [`lineagelens-config/tiers.json`](lineagelens-config/tiers.json).
@@ -138,7 +138,7 @@ resolve whether the edit actually landed.
 | **Cursor** | Extension | Editor-only — agent traffic goes to api.cursor.sh |
 | **Windsurf** | Extension | Editor-only — same proprietary backend |
 | **Antigravity** | Extension — filesystem-watcher capture | Editor-level — catches agent edits written to disk |
-| **Continue** | Proxy (native-tool-call provider) | Full or editor-only depending on model |
+| **Continue** | Proxy (`apiBase`) or Extension | Full (Anthropic / OpenAI / Ollama via proxy) or editor-only fallback |
 | **Aider** | Planned — git-log + `.aider.chat.history.md` | — |
 | **Cline / Roo Code** | Planned — XML tool-format parser | — |
 | **GitHub Copilot CLI** | Not supported — proprietary endpoints | — |
@@ -240,9 +240,8 @@ insertions and stores them locally or POSTs them to the backend when configured.
 |---|---|
 | [`lineagelens-backend/`](lineagelens-backend/) | FastAPI backend — routers, services, Alembic migrations, static dashboard |
 | [`lineagelens-proxy/`](lineagelens-proxy/) | Universal LLM proxy — request classifier, pricing, routing cache |
-| [`lineagelens-base-extension/`](lineagelens-base-extension/) | Easy Mode VS Code extension (offline, local storage) |
-| [`lineagelens-src/`](lineagelens-src/) | Full Power-Mode extension — agent adapters, correlation, sidebars |
-| [`lineagelens-mcp/`](lineagelens-mcp/) | MCP server exposing provenance to AI chat clients |
+| [`lineagelens-base-extension/`](lineagelens-base-extension/) | VS Code extension — local capture, offline Evidence Capsules, optional backend sync |
+| [`lineagelens-mcp/`](lineagelens-mcp/) | MCP server exposing provenance to AI chat clients (10 tools) |
 | [`lineagelens-config/`](lineagelens-config/) | `tiers.json` — tier capability contract |
 | [`lineagelens-deploy/`](lineagelens-deploy/) | Docker Compose files and `.env` examples per tier |
 | [`lineagelens-scripts/`](lineagelens-scripts/) | Quickstart, packaging, and reset scripts |
@@ -268,7 +267,7 @@ architecture reference.
 | [`lineagelens-docs/tools/gemini-cli.md`](lineagelens-docs/tools/gemini-cli.md) | Gemini CLI setup |
 | [`lineagelens-docs/tools/cursor.md`](lineagelens-docs/tools/cursor.md) | Cursor — editor-only capture |
 | [`lineagelens-docs/tools/copilot.md`](lineagelens-docs/tools/copilot.md) | GitHub Copilot — editor-only capture |
-| [`lineagelens-docs/tools/continue.md`](lineagelens-docs/tools/continue.md) | Continue — full or editor-only depending on provider |
+| [`lineagelens-docs/tools/continue.md`](lineagelens-docs/tools/continue.md) | Continue — full capture via proxy or editor-only fallback |
 | [`lineagelens-docs/deployment.md`](lineagelens-docs/deployment.md) | Deployment guide (Docker, native, Kubernetes) |
 
 ---

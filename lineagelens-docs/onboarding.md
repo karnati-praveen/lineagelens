@@ -134,5 +134,5 @@ lineagelens config              # Show persistent config
 ## Getting Help
 
 - Dashboard status dot in the top bar shows backend health
-- `Ctrl+Shift+P` -> "LineageLens: Check Configuration" for diagnostics
+- `Ctrl+Shift+P` -> "LineageLens: Diagnostics" for extension diagnostics
 - File issues at: https://github.com/karnati-praveen/lineagelens/issues

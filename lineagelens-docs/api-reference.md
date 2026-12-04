@@ -425,7 +425,7 @@ Tampered chain response:
 
 ### `POST /integrity/aibom`
 
-Generates an HMAC-SHA256 signed AI Bill of Materials for the workspace — percent AI-authored, per-model breakdown, disclosure coverage, and chain status. Use for compliance exports.
+Generates a dual-signed (HMAC-SHA256 + Ed25519) AI Bill of Materials for the workspace — percent AI-authored, per-model breakdown, disclosure coverage, and chain status. Use for compliance exports.
 
 ```bash
 curl -s -X POST \
@@ -451,11 +451,19 @@ Example response (abbreviated):
     }
   },
   "records": [ "...per-record entries..." ],
-  "signature": "hmac-sha256:abcd1234..."
+  "signature": {
+    "algorithm": "hmac-sha256",
+    "value": "abcd1234...",
+    "ed25519": {
+      "algorithm": "ed25519",
+      "value": "...",
+      "public_key_id": "..."
+    }
+  }
 }
 ```
 
-The `signature` field is computed with `HMAC-SHA256(JWT_SECRET_KEY, canonical_json_body)`. Recipients with the same key can verify the document has not been modified.
+The `signature` block includes both an HMAC-SHA256 signature (verifiable by holders of the server secret) and an Ed25519 asymmetric signature (verifiable offline using the exported public key).
 
 ---
 

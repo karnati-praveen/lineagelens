@@ -14,8 +14,7 @@ LineageLens is a full-stack AI code provenance platform. This guide covers produ
 | Service | Port | Notes |
 |---|---|---|
 | Backend API + Dashboard | 8787 | FastAPI + static dashboard |
-| Universal LLM Proxy | 8788 | Transparent AI traffic capture |
-| Local extension proxy | 8080 | VS Code extension sidecar |
+| Universal LLM Proxy | 8788 | Transparent AI traffic capture (`CONNECT` tunnel on 8789) |
 | PostgreSQL | 5432 | |
 | Neo4j Bolt | 7687 | Max mode only |
 | Neo4j Browser | 7474 | Max mode only |
@@ -27,22 +26,22 @@ LineageLens is a full-stack AI code provenance platform. This guide covers produ
 ### Plus mode (PostgreSQL, no Neo4j)
 ```bash
 # Copy and configure environment
-cp lineagelens-deploy/.env.plus.example lineagelens-deploy/.env.plus
+cp lineagelens-deploy/.env.plus.example lineagelens-deploy/.env
 
 # Edit required values:
 # - POSTGRES_PASSWORD
 # - JWT_SECRET_KEY (generate: openssl rand -hex 32)
 # - JWT_REFRESH_SECRET_KEY (generate a different secret: openssl rand -hex 32)
-# - Open https://localhost:8787/setup in the browser and complete the setup wizard
+# - Open http://localhost:8787/setup in the browser and complete the setup wizard
 
-docker compose -f lineagelens-deploy/docker-compose.plus.yml up -d
+docker compose -f lineagelens-deploy/docker-compose.plus.yml --env-file lineagelens-deploy/.env up -d
 ```
 
 ### Max mode (PostgreSQL + Neo4j)
 ```bash
-cp lineagelens-deploy/.env.max.example lineagelens-deploy/.env.max
-# Configure NEO4J_AUTH, NEO4J_URI in addition to Plus settings
-docker compose -f lineagelens-deploy/docker-compose.max.yml up -d
+cp lineagelens-deploy/.env.max.example lineagelens-deploy/.env
+# Configure NEO4J_PASSWORD (and optional NEO4J_USERNAME) in addition to Plus settings
+docker compose -f lineagelens-deploy/docker-compose.max.yml --env-file lineagelens-deploy/.env up -d
 ```
 
 ### Verify health
@@ -133,12 +132,12 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: lineagelens-secrets
-                  key: database-url
+                  key: DATABASE_URL
             - name: JWT_SECRET_KEY
               valueFrom:
                 secretKeyRef:
                   name: lineagelens-secrets
-                  key: jwt-secret
+                  key: JWT_SECRET_KEY
             - name: REDIS_URL
               value: redis://redis-service:6379/0
             - name: APP_ENV
@@ -189,7 +188,7 @@ Developer machines  ->  LLM Proxy (port 8788)  ->  AI Providers
 ```
 
 1. Deploy the proxy on developer machines or a shared proxy host
-2. Set `LINEAGELENS_BACKEND_URL` on the proxy to point to the backend host
+2. Set `BACKEND_URL` on the proxy to point to the backend host
 3. The backend handles storage, auth, and the dashboard
 4. Use Redis for cross-host rate limiting
 
@@ -235,9 +234,9 @@ pg_dump -Fc lineagelens > lineagelens-$(date +%Y%m%d).dump
 # Restore
 pg_restore -d lineagelens lineagelens-20240101.dump
 
-# With Docker
-docker exec lineagelens-postgres pg_dump -U lineagelens -Fc lineagelens > backup.dump
-docker exec -i lineagelens-postgres pg_restore -U lineagelens -d lineagelens < backup.dump
+# With Docker (Plus)
+docker exec lineagelens-plus-postgres pg_dump -U postgres -d provenance -Fc > backup.dump
+docker exec -i lineagelens-plus-postgres pg_restore -U postgres -d provenance < backup.dump
 ```
 
 ---
