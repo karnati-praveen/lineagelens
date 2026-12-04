@@ -80,10 +80,37 @@ export interface CaptureRecord {
 }
 
 const STORE_FILE = 'captures.json';
+const DELTA_FILE = 'captures.delta';
+const DELTA_COMPACT_THRESHOLD = 100;
 const SECRET_KEY_NAME = 'lineagelens.base.captureStoreKey';
 // Marker prefix identifying an encrypted store file. Legacy plaintext stores
 // begin with '[' (a JSON array), so the two formats are unambiguous on read.
 const ENC_PREFIX = 'LLENC1:';
+
+function fileKey(filePath: string): string {
+  return process.platform === 'win32' ? filePath.toLowerCase() : filePath;
+}
+
+function backfillRecord(r: CaptureRecord): CaptureRecord {
+  return {
+    ...r,
+    fileName: r.fileName ?? path.basename(r.filePath ?? '') ?? 'unknown',
+    filePath: r.filePath ?? '',
+    language: r.language ?? 'text',
+    insertedCode: r.insertedCode ?? '',
+    confidence: r.confidence ?? 0.5,
+    source: (r.source ?? 'unknown') as CaptureSource,
+    schemaVersion: r.schemaVersion ?? CAPTURE_SCHEMA_VERSION,
+    reviewState: (r.reviewState ?? 'unreviewed') as ReviewState,
+    lineageState: (r.lineageState ?? 'unknown') as LineageState,
+    rangeContentHash: r.rangeContentHash ?? rangeContentHash(r.insertedCode ?? ''),
+    riskSignals: r.riskSignals ?? evaluateRisk({
+      filePath: r.filePath,
+      language: r.language,
+      insertedCode: r.insertedCode ?? '',
+    }),
+  };
+}
 
 /**
  * Resolve (or create) the per-install AES-256 key used to encrypt the capture
@@ -108,12 +135,19 @@ async function getOrCreateStoreKey(context: vscode.ExtensionContext): Promise<Bu
 
 export class CaptureStore {
   private storePath: string;
+  private deltaPath: string;
   private records: CaptureRecord[] = [];
+  private _byId = new Map<string, CaptureRecord>();
+  private _byFile = new Map<string, CaptureRecord[]>();
   private key: Buffer | null;
   private _saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   // Tail of the serialized write chain. flush() awaits this so callers (and
   // tests) can deterministically wait for persistence to settle.
   private _pendingWrite: Promise<void> = Promise.resolve();
+  private _basePersisted = false;
+  private _needsFullRewrite = false;
+  private _deltaCount = 0;
+  private _pendingAppends: CaptureRecord[] = [];
 
   /**
    * Construct a store. `key` enables at-rest encryption; when omitted the store
@@ -126,6 +160,7 @@ export class CaptureStore {
       fs.mkdirSync(dir, { recursive: true });
     }
     this.storePath = path.join(dir, STORE_FILE);
+    this.deltaPath = path.join(dir, DELTA_FILE);
     this.key = key ?? null;
     this.load();
   }
@@ -168,65 +203,94 @@ export class CaptureStore {
     return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf-8');
   }
 
+  private _rebuildIndexes(): void {
+    this._byId.clear();
+    this._byFile.clear();
+    for (const r of this.records) {
+      this._byId.set(r.id, r);
+      const fk = fileKey(r.filePath);
+      let list = this._byFile.get(fk);
+      if (!list) {
+        list = [];
+        this._byFile.set(fk, list);
+      }
+      list.push(r);
+    }
+  }
+
+  private _parseStoredPayload(raw: string): { parsed: unknown; wasEncrypted: boolean } {
+    const wasEncrypted = raw.startsWith(ENC_PREFIX);
+    const json = wasEncrypted ? this.decrypt(raw) : raw;
+    return { parsed: JSON.parse(json), wasEncrypted };
+  }
+
   private load(): void {
     try {
-      if (fs.existsSync(this.storePath)) {
+      let wasEncrypted = true;
+      const hasBase = fs.existsSync(this.storePath);
+      if (hasBase) {
         const raw = fs.readFileSync(this.storePath, 'utf-8');
-        const wasEncrypted = raw.startsWith(ENC_PREFIX);
-        const json = wasEncrypted ? this.decrypt(raw) : raw;
-        const parsed = JSON.parse(json) as CaptureRecord[];
-        if (!Array.isArray(parsed)) {
+        const res = this._parseStoredPayload(raw);
+        wasEncrypted = res.wasEncrypted;
+        if (!Array.isArray(res.parsed)) {
           throw new Error('Capture store root is not an array.');
         }
-        // Backfill fields so older stored records stay valid:
-        //  – confidence/source landed in v1.2.3
-        //  – the v2 evidence layer (schemaVersion, reviewState, lineageState,
-        //    rangeContentHash) lands here. One bump carries all later-phase
-        //    fields; they remain optional until a phase populates them.
-        //  – language/insertedCode/fileName/filePath are backfilled so a
-        //    hand-edited or legacy entry can never crash a webview.
-        this.records = parsed.map(r => ({
-          ...r,
-          fileName: r.fileName ?? path.basename(r.filePath ?? '') ?? 'unknown',
-          filePath: r.filePath ?? '',
-          language: r.language ?? 'text',
-          insertedCode: r.insertedCode ?? '',
-          confidence: r.confidence ?? 0.5,
-          source: (r.source ?? 'unknown') as CaptureSource,
-          schemaVersion: r.schemaVersion ?? CAPTURE_SCHEMA_VERSION,
-          reviewState: (r.reviewState ?? 'unreviewed') as ReviewState,
-          lineageState: (r.lineageState ?? 'unknown') as LineageState,
-          rangeContentHash: r.rangeContentHash ?? rangeContentHash(r.insertedCode ?? ''),
-          riskSignals: r.riskSignals ?? evaluateRisk({
-            filePath: r.filePath,
-            language: r.language,
-            insertedCode: r.insertedCode ?? '',
-          }),
-        }));
-        // Seal any records that predate the evidence chain (one-time on upgrade).
-        const sealed = sealMissing(this.records);
-        // Persist if we migrated plaintext→encrypted and/or sealed the chain.
-        if ((!wasEncrypted && this.key) || sealed) {
-          this.save();
+        this.records = (res.parsed as CaptureRecord[]).map(backfillRecord);
+        this._basePersisted = true;
+      }
+
+      if (fs.existsSync(this.deltaPath)) {
+        const deltaRaw = fs.readFileSync(this.deltaPath, 'utf-8');
+        let deltaEntries = 0;
+        for (const line of deltaRaw.split('\n')) {
+          const trimmed = line.trim();
+          if (!trimmed) { continue; }
+          const res = this._parseStoredPayload(trimmed);
+          if (!res.wasEncrypted) { wasEncrypted = false; }
+          const items = Array.isArray(res.parsed) ? (res.parsed as CaptureRecord[]) : [res.parsed as CaptureRecord];
+          for (const item of items) {
+            this.records.unshift(backfillRecord(item));
+            deltaEntries++;
+          }
         }
+        this._deltaCount = deltaEntries;
+      }
+
+      this._rebuildIndexes();
+      // Seal any records that predate the evidence chain (one-time on upgrade).
+      const sealed = sealMissing(this.records);
+      // Persist if we migrated plaintext→encrypted and/or sealed the chain.
+      if ((hasBase && !wasEncrypted && this.key) || sealed) {
+        this._needsFullRewrite = true;
+        this.save();
       }
     } catch {
       // Never silently discard: a corrupt file or an undecryptable one (e.g.
       // OS keychain reset, storage copied to another machine) is preserved as
       // a timestamped backup so no evidence is lost without a trace.
       try {
+        const ts = Date.now();
         if (fs.existsSync(this.storePath)) {
-          const backup = `${this.storePath}.corrupt-${Date.now()}.bak`;
+          const backup = `${this.storePath}.corrupt-${ts}.bak`;
           fs.renameSync(this.storePath, backup);
           vscode.window.showWarningMessage(
             'LineageLens: the previous capture store could not be read (corrupt or locked to another keychain). ' +
             `A backup was kept at ${path.basename(backup)} — starting fresh.`,
           );
         }
+        if (fs.existsSync(this.deltaPath)) {
+          fs.renameSync(this.deltaPath, `${this.deltaPath}.corrupt-${ts}.bak`);
+        }
       } catch {
         // Best effort only; an empty in-memory store is still safe to use.
       }
       this.records = [];
+      this._byId.clear();
+      this._byFile.clear();
+      this._basePersisted = false;
+      this._needsFullRewrite = false;
+      this._deltaCount = 0;
+      this._pendingAppends = [];
     }
   }
 
@@ -289,11 +353,20 @@ export class CaptureStore {
   }
 
   private _serialize(): string {
-    return this.encrypt(JSON.stringify(this.records, null, 2));
+    // Compact JSON inside encrypted envelopes avoids wasting CPU & bytes on indentation.
+    const json = this.key ? JSON.stringify(this.records) : JSON.stringify(this.records, null, 2);
+    return this.encrypt(json);
+  }
+
+  private _serializeDeltaLine(batch: CaptureRecord[]): string {
+    return this.encrypt(JSON.stringify(batch)) + '\n';
   }
 
   private _saveSync(): void {
-    const tmp = this.storePath + '.tmp';
+    const tmp = this.storePath + '.sync.tmp';
+    this._pendingAppends = [];
+    this._needsFullRewrite = false;
+    this._deltaCount = 0;
     try {
       fs.writeFileSync(tmp, this._serialize(), 'utf-8');
       try {
@@ -303,6 +376,8 @@ export class CaptureStore {
         fs.copyFileSync(tmp, this.storePath);
         fs.unlinkSync(tmp);
       }
+      this._basePersisted = true;
+      try { if (fs.existsSync(this.deltaPath)) { fs.unlinkSync(this.deltaPath); } } catch { /* ignore */ }
     } catch (error) {
       try { fs.unlinkSync(tmp); } catch { /* ignore */ }
       throw error;
@@ -310,6 +385,22 @@ export class CaptureStore {
   }
 
   private async _saveAsync(): Promise<void> {
+    const batch = this._pendingAppends;
+    this._pendingAppends = [];
+    const doFull = !this._basePersisted || this._needsFullRewrite || batch.length === 0;
+
+    if (!doFull) {
+      try {
+        await fs.promises.appendFile(this.deltaPath, this._serializeDeltaLine(batch), 'utf-8');
+        this._deltaCount += batch.length;
+        return;
+      } catch {
+        // Fall through to full snapshot rewrite so nothing is lost.
+      }
+    }
+
+    this._needsFullRewrite = false;
+    this._deltaCount = 0;
     const tmp = this.storePath + '.tmp';
     const content = this._serialize();
     try {
@@ -321,6 +412,8 @@ export class CaptureStore {
         await fs.promises.copyFile(tmp, this.storePath);
         await fs.promises.unlink(tmp);
       }
+      this._basePersisted = true;
+      await fs.promises.unlink(this.deltaPath).catch(() => {});
     } catch (error) {
       await fs.promises.unlink(tmp).catch(() => {});
       throw error;
@@ -357,12 +450,27 @@ export class CaptureStore {
     record.prevHash = prevHash;
     record.eventHash = eventHashFor(record, prevHash);
     this.records.unshift(record);
+    this._byId.set(record.id, record);
+    const fk = fileKey(record.filePath);
+    const fileList = this._byFile.get(fk);
+    if (fileList) {
+      fileList.unshift(record);
+    } else {
+      this._byFile.set(fk, [record]);
+    }
     // Re-read the cap on each insert so a user changing the setting takes
     // effect immediately instead of requiring an extension reload.
     const rawCap = vscode.workspace.getConfiguration('lineagelensBase').get<number>('maxStoredCaptures', 1000);
     const cap = Number.isFinite(rawCap) ? Math.max(1, Math.floor(rawCap)) : 1000;
     if (this.records.length > cap) {
       this.records = this.records.slice(0, cap);
+      this._rebuildIndexes();
+      this._needsFullRewrite = true;
+    } else {
+      this._pendingAppends.push(record);
+      if (this._deltaCount + this._pendingAppends.length >= DELTA_COMPACT_THRESHOLD) {
+        this._needsFullRewrite = true;
+      }
     }
     this.saveDebounced();
     return record;
@@ -372,19 +480,33 @@ export class CaptureStore {
     return this.records;
   }
 
+  getByFile(filePath: string): CaptureRecord[] {
+    return this._byFile.get(fileKey(filePath)) ?? [];
+  }
+
   getStoragePath(): string {
     return this.storePath;
   }
 
   getById(id: string): CaptureRecord | undefined {
-    return this.records.find(r => r.id === id);
+    return this._byId.get(id);
   }
 
   /** Remove a single record by id. Returns true if a record was removed. */
   remove(id: string): boolean {
+    if (!this._byId.has(id)) { return false; }
     const idx = this.records.findIndex(r => r.id === id);
     if (idx === -1) { return false; }
-    this.records.splice(idx, 1);
+    const [removed] = this.records.splice(idx, 1);
+    this._byId.delete(id);
+    const fk = fileKey(removed.filePath);
+    const list = this._byFile.get(fk);
+    if (list) {
+      const fIdx = list.findIndex(r => r.id === id);
+      if (fIdx !== -1) { list.splice(fIdx, 1); }
+      if (list.length === 0) { this._byFile.delete(fk); }
+    }
+    this._needsFullRewrite = true;
     this.save();
     return true;
   }
@@ -394,10 +516,11 @@ export class CaptureStore {
    * high-confidence; pass an explicit `confidence` to override the default.
    */
   setClassification(id: string, source: CaptureSource, confidence?: number): CaptureRecord | undefined {
-    const rec = this.records.find(r => r.id === id);
+    const rec = this._byId.get(id);
     if (!rec) { return undefined; }
     rec.source = source;
     rec.confidence = confidence ?? (source === 'ai' ? 0.99 : source === 'paste' ? 0.95 : 0.5);
+    this._needsFullRewrite = true;
     this.save();
     return rec;
   }
@@ -408,19 +531,31 @@ export class CaptureStore {
    * leaves the record unchanged and is not persisted.
    */
   setReviewState(id: string, state: ReviewState, note?: string): CaptureRecord | undefined {
-    const idx = this.records.findIndex(r => r.id === id);
-    if (idx === -1) { return undefined; }
-    const updated = applyReview(this.records[idx], state, note);
-    if (updated === this.records[idx]) {
-      return this.records[idx]; // no-op (illegal transition or nothing changed)
+    const existing = this._byId.get(id);
+    if (!existing) { return undefined; }
+    const updated = applyReview(existing, state, note);
+    if (updated === existing) {
+      return existing; // no-op (illegal transition or nothing changed)
     }
-    this.records[idx] = updated;
+    const idx = this.records.findIndex(r => r.id === id);
+    if (idx !== -1) { this.records[idx] = updated; }
+    this._byId.set(id, updated);
+    const list = this._byFile.get(fileKey(updated.filePath));
+    if (list) {
+      const fIdx = list.findIndex(r => r.id === id);
+      if (fIdx !== -1) { list[fIdx] = updated; }
+    }
+    this._needsFullRewrite = true;
     this.save();
     return updated;
   }
 
   clear(): void {
     this.records = [];
+    this._byId.clear();
+    this._byFile.clear();
+    this._pendingAppends = [];
+    this._needsFullRewrite = true;
     this.save();
   }
 

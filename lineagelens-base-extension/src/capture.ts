@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
-import { minimatch } from 'minimatch';
+import { Minimatch } from 'minimatch';
 import { CaptureStore, CaptureSource } from './store';
 import { captureGitContext, GitContext, GIT_UNAVAILABLE } from './evidence/git';
 import { buildIngestPayload, IngestCapability } from './sync/payload';
@@ -57,6 +57,17 @@ export function resetAiToolCacheForTests(): void {
   _cachedAiToolActiveAt = 0;
 }
 
+/** Zero-allocation newline count. */
+function countNewlines(text: string): number {
+  let count = 0;
+  let idx = text.indexOf('\n');
+  while (idx !== -1) {
+    count++;
+    idx = text.indexOf('\n', idx + 1);
+  }
+  return count;
+}
+
 export interface InsertedBlock {
   text: string;
   startLine: number;
@@ -106,12 +117,8 @@ async function scoreInsertion(
   linesAdded: number,
   minLines: number,
   aiExtensionActive: boolean,
+  clipboardEnabled: boolean,
 ): Promise<{ confidence: number; source: CaptureSource }> {
-  const cfg = vscode.workspace.getConfiguration('lineagelensBase');
-  // Clipboard is read locally to detect pastes and never stored or transmitted.
-  // Gate behind the clipboardPasteDetection setting so users can opt out.
-  const clipboardEnabled = cfg.get<boolean>('clipboardPasteDetection', true);
-
   if (clipboardEnabled) {
     let clipboardText = '';
     try {
@@ -120,11 +127,8 @@ async function scoreInsertion(
       // clipboard unavailable — treat as non-paste
     }
 
-    const normInserted = normalise(insertedText);
-    const normClipboard = normalise(clipboardText);
-
-    // Exact match → almost certainly a paste.
-    if (normClipboard && normClipboard === normInserted) {
+    const normClipboard = clipboardText ? normalise(clipboardText) : '';
+    if (normClipboard && normClipboard === normalise(insertedText)) {
       return { confidence: 0.0, source: 'paste' };
     }
   }
@@ -162,9 +166,13 @@ export class CaptureService {
   private _fileSnapshots = new Map<string, string>();
   private _fileTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private _createdFiles = new Set<string>();
+  private _excludeCacheKey = '';
+  private _excludeMatchers: Minimatch[] = [];
+  private _outboxCount: number | null = null;
   private static readonly SNAPSHOT_MAX_FILES = 5_000;
   private static readonly SNAPSHOT_MAX_FILE_BYTES = 512 * 1024;
   private static readonly SNAPSHOT_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
+  private static readonly SNAPSHOT_READ_CONCURRENCY = 16;
 
   constructor(
     store: CaptureStore,
@@ -193,7 +201,7 @@ export class CaptureService {
 
     // Invalidate the AI-tool cache whenever extensions are installed/uninstalled/activated.
     this.disposables.push(
-      vscode.extensions.onDidChange(() => { _cachedAiToolActive = null; }),
+      vscode.extensions.onDidChange(() => { resetAiToolCacheForTests(); }),
     );
 
     // Warm the git context cache for the first capture (non-blocking).
@@ -234,11 +242,17 @@ export class CaptureService {
   }
 
   private isExcluded(filePath: string, patterns: string[]): boolean {
+    if (patterns.length === 0) { return false; }
+    const key = patterns.join('\0');
+    if (key !== this._excludeCacheKey) {
+      this._excludeCacheKey = key;
+      this._excludeMatchers = patterns.map((p) => new Minimatch(p, { dot: true, matchBase: true }));
+    }
     // Glob patterns use forward slashes; normalise Windows paths so excludes
     // like **/node_modules/** actually match on win32 (minimatch treats `\`
     // as an escape character, so raw backslash paths never match).
     const normalized = filePath.replace(/\\/g, '/');
-    return patterns.some(p => minimatch(normalized, p, { dot: true, matchBase: true }));
+    return this._excludeMatchers.some((m) => m.match(normalized));
   }
 
   private async readSnapshot(filePath: string): Promise<string | undefined> {
@@ -256,19 +270,33 @@ export class CaptureService {
   private async startFilesystemCapture(): Promise<void> {
     const cfg = vscode.workspace.getConfiguration('lineagelensBase');
     const excludePatterns: string[] = cfg.get('excludePatterns', []);
+    const excludeGlob = excludePatterns.length === 0
+      ? undefined
+      : excludePatterns.length === 1
+        ? excludePatterns[0]
+        : `{${excludePatterns.join(',')}}`;
     let totalBytes = 0;
     try {
-      const files = await vscode.workspace.findFiles('**/*', undefined, CaptureService.SNAPSHOT_MAX_FILES);
-      for (const uri of files) {
-        if (this._disposed || uri.scheme !== 'file' || this.isExcluded(uri.fsPath, excludePatterns)) { continue; }
-        const content = await this.readSnapshot(uri.fsPath);
-        if (content === undefined) { continue; }
-        totalBytes += Buffer.byteLength(content);
-        if (totalBytes > CaptureService.SNAPSHOT_MAX_TOTAL_BYTES) { break; }
-        const key = this.snapshotKey(uri.fsPath);
-        // A document event may have populated a newer in-memory value while the
-        // activation scan was reading this file.
-        if (!this._fileSnapshots.has(key)) { this._fileSnapshots.set(key, content); }
+      const files = await vscode.workspace.findFiles('**/*', excludeGlob, CaptureService.SNAPSHOT_MAX_FILES);
+      const candidates = files.filter((uri) =>
+        uri.scheme === 'file' && !this.isExcluded(uri.fsPath, excludePatterns),
+      );
+      for (let i = 0; i < candidates.length; i += CaptureService.SNAPSHOT_READ_CONCURRENCY) {
+        if (this._disposed || totalBytes > CaptureService.SNAPSHOT_MAX_TOTAL_BYTES) { break; }
+        const batch = candidates.slice(i, i + CaptureService.SNAPSHOT_READ_CONCURRENCY);
+        const results = await Promise.all(
+          batch.map(async (uri) => ({ uri, content: await this.readSnapshot(uri.fsPath) })),
+        );
+        for (const { uri, content } of results) {
+          if (this._disposed) { break; }
+          if (content === undefined) { continue; }
+          totalBytes += Buffer.byteLength(content);
+          if (totalBytes > CaptureService.SNAPSHOT_MAX_TOTAL_BYTES) { break; }
+          const key = this.snapshotKey(uri.fsPath);
+          // A document event may have populated a newer in-memory value while the
+          // activation scan was reading this file.
+          if (!this._fileSnapshots.has(key)) { this._fileSnapshots.set(key, content); }
+        }
       }
     } catch {
       // Workspace enumeration is best-effort; the editor capture path remains active.
@@ -330,6 +358,7 @@ export class CaptureService {
       linesAdded,
       minLines,
       detectAiToolActive(),
+      cfg.get<boolean>('clipboardPasteDetection', true),
     );
     const workspaceFolder = vscode.workspace.getWorkspaceFolder(uri);
     const cwd = workspaceFolder?.uri.fsPath ?? this.gitCwd();
@@ -368,24 +397,37 @@ export class CaptureService {
       return;
     }
 
+    const doc = event.document;
+    if (doc.uri.scheme !== 'file' || event.contentChanges.length === 0) { return; }
+
     const cfg = vscode.workspace.getConfiguration('lineagelensBase');
     if (!cfg.get('captureEnabled', true)) { return; }
 
-    const doc = event.document;
-    if (doc.uri.scheme !== 'file') { return; }
+    const minLines: number = cfg.get('minInsertionLines', 4);
+    const newlineThreshold = Math.max(0, minLines - 1);
+
+    // Fast path: 99% of keystrokes are single-line edits below the threshold.
+    // Bail before glob exclusion, AI-tool scan, or document text inspection.
+    let hasCandidate = false;
+    for (const change of event.contentChanges) {
+      if (change.text && countNewlines(change.text) >= newlineThreshold) {
+        hasCandidate = true;
+        break;
+      }
+    }
+    if (!hasCandidate) { return; }
 
     const excludePatterns: string[] = cfg.get('excludePatterns', []);
     const filePath = doc.uri.fsPath;
     if (this.isExcluded(filePath, excludePatterns)) { return; }
 
-    const minLines: number = cfg.get('minInsertionLines', 4);
     const aiExtensionActive = detectAiToolActive();
+    const clipboardEnabled = cfg.get<boolean>('clipboardPasteDetection', true);
 
-    const wholeDocumentReplacement = event.contentChanges.some(change =>
-      !doc.isDirty &&
+    const wholeDocumentReplacement = !doc.isDirty && event.contentChanges.some(change =>
       change.range.start.line === 0 &&
       change.range.start.character === 0 &&
-      change.range.end.isEqual(doc.lineAt(doc.lineCount - 1).range.end),
+      change.range.end.isEqual(doc.lineAt(Math.max(0, doc.lineCount - 1)).range.end),
     );
     // Keep disk snapshots aligned with editor changes big enough to examine, so
     // the subsequent save event cannot double-capture them. Sub-threshold
@@ -393,32 +435,28 @@ export class CaptureService {
     // leave the baseline alone, so the filesystem watcher still sees the
     // cumulative diff on save. External whole-file reloads are left for the
     // filesystem watcher, which still has the previous disk contents.
-    const significant = !wholeDocumentReplacement && event.contentChanges.some(change =>
-      !!change.text && (change.text.match(/\n/g) || []).length >= minLines - 1,
-    );
-    if (significant && typeof doc.getText === 'function') {
+    if (!wholeDocumentReplacement && typeof doc.getText === 'function') {
       this._fileSnapshots.set(this.snapshotKey(filePath), doc.getText());
     }
+
+    // Skip whole-document replacements on a non-dirty document — these are
+    // typically caused by git checkout or an external tool rewriting the file,
+    // not by an AI insertion in the editor.
+    if (wholeDocumentReplacement) { return; }
 
     for (const change of event.contentChanges) {
       const addedText = change.text;
       if (!addedText) { continue; }
 
-      const newLines = (addedText.match(/\n/g) || []).length;
-      if (newLines < minLines - 1) { continue; }
-
-      // Skip whole-document replacements on a non-dirty document — these are
-      // typically caused by git checkout or an external tool rewriting the file,
-      // not by an AI insertion in the editor.
-      if (wholeDocumentReplacement) {
-        continue;
-      }
+      const newLines = countNewlines(addedText);
+      if (newLines < newlineThreshold) { continue; }
 
       const { confidence, source } = await scoreInsertion(
         addedText,
         newLines + 1,
         minLines,
         aiExtensionActive,
+        clipboardEnabled,
       );
 
       const workspaceFolder = vscode.workspace.getWorkspaceFolder(doc.uri);
@@ -481,11 +519,12 @@ export class CaptureService {
   private async _postToBackend(record: import('./store').CaptureRecord): Promise<void> {
     const cfg = vscode.workspace.getConfiguration('lineagelensBase');
     const backendUrl = (cfg.get<string>('backendUrl', '') ?? '').trim().replace(/\/$/, '');
+    if (!backendUrl) { return; }
+
     const ingestToken = await this._getIngestToken();
+    if (!ingestToken) { return; }
+
     const workspaceId = (cfg.get<string>('workspaceId', 'vscode-capture') ?? 'vscode-capture').trim();
-
-    if (!backendUrl || !ingestToken) { return; }
-
     const redact = cfg.get<boolean>('redactSecretsOnEgress', true);
     const payload = buildIngestPayload(record, { workspaceId, redact, capability: this._capability });
 
@@ -512,13 +551,17 @@ export class CaptureService {
 
   private _loadOutbox(): OutboxEntry[] {
     try {
-      return (this.context.globalState.get<OutboxEntry[]>(OUTBOX_KEY) ?? []);
+      const entries = (this.context.globalState.get<OutboxEntry[]>(OUTBOX_KEY) ?? []);
+      this._outboxCount = entries.length;
+      return entries;
     } catch {
+      this._outboxCount = 0;
       return [];
     }
   }
 
   private _saveOutbox(entries: OutboxEntry[]): void {
+    this._outboxCount = entries.length;
     this.context.globalState.update(OUTBOX_KEY, entries).then(undefined, () => {});
   }
 
@@ -585,7 +628,7 @@ export class CaptureService {
 
   updateStatusBar(): void {
     const count = this.store.count;
-    const pending = this._loadOutbox().length;
+    const pending = this._outboxCount ?? this._loadOutbox().length;
     this.statusBar.text = `$(history) ${count} capture${count !== 1 ? 's' : ''}`;
     if (pending > 0) {
       this.statusBar.tooltip = `LineageLens Base: ${count} AI insertion${count !== 1 ? 's' : ''} captured — ${pending} pending sync`;

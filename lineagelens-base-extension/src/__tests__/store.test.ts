@@ -426,3 +426,35 @@ test('negative or NaN maxStoredCaptures clamps safely', () => {
     vscode.workspace.getConfiguration = orig;
   }
 });
+
+test('encrypted delta journal appends, reloads in newest-first order, and compacts', async () => {
+  const ctx = makeContextWithSecrets();
+  const store = await CaptureStore.create(ctx);
+  const first = store.add({ filePath: '/f0.ts', fileName: 'f0.ts', language: 'typescript', insertedCode: 'const a = 0;\nconst b = 1;', linesAdded: 2, workspaceFolder: null });
+  await store.flush(); // writes base captures.json
+
+  const second = store.add({ filePath: '/f1.ts', fileName: 'f1.ts', language: 'typescript', insertedCode: 'const c = 2;\nconst d = 3;', linesAdded: 2, workspaceFolder: null });
+  await store.flush(); // appends to captures.delta
+
+  const deltaPath = path.join(tmpDir, 'captures.delta');
+  expect(fs.existsSync(deltaPath)).toBe(true);
+  const deltaContent = fs.readFileSync(deltaPath, 'utf-8');
+  expect(deltaContent.startsWith('LLENC1:')).toBe(true);
+  expect(deltaContent).not.toContain('f1.ts');
+
+  const reloaded = await CaptureStore.create(ctx);
+  expect(reloaded.count).toBe(2);
+  expect(reloaded.getAll().map(r => r.id)).toEqual([second.id, first.id]);
+  expect(verifyChain(reloaded.getAll()).ok).toBe(true);
+
+  // Trigger compaction by exceeding the delta threshold (100)
+  for (let i = 0; i < 105; i++) {
+    reloaded.add({ filePath: `/b${i}.ts`, fileName: `b${i}.ts`, language: 'typescript', insertedCode: `const x = ${i};`, linesAdded: 1, workspaceFolder: null });
+  }
+  await reloaded.flush();
+  expect(fs.existsSync(deltaPath)).toBe(false);
+
+  const afterCompact = await CaptureStore.create(ctx);
+  expect(afterCompact.count).toBe(107);
+  expect(verifyChain(afterCompact.getAll()).ok).toBe(true);
+});
