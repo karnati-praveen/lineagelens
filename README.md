@@ -1,5 +1,9 @@
 # LineageLens
 
+<p align="center">
+  <img src="lineagelens-media/demo.gif" alt="LineageLens demo: a Llama agent writes utils/health.py through the proxy, then the blame view shows which lines came from llama3.2 with the prompt and review status" width="820">
+</p>
+
 Provenance tracking for AI-generated code. LineageLens records which AI tool wrote a
 piece of code, with what prompt, using which model, in which file, and whether the edit
 was accepted — then stores that record in infrastructure you control.
