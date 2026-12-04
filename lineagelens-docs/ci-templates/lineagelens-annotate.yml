@@ -33,8 +33,8 @@ jobs:
       - name: Fetch LineageLens annotations
         id: fetch-lineage
         env:
-          LINEAGELENS_API_URL: ${{ vars.LINEAGELENS_API_URL }}
-          LINEAGELENS_TOKEN: ${{ secrets.LINEAGELENS_TOKEN }}
+          LINEAGELENS_BACKEND_URL: ${{ vars.LINEAGELENS_BACKEND_URL }}
+          LINEAGELENS_API_KEY: ${{ secrets.LINEAGELENS_API_KEY }}
           CHANGED_FILES: ${{ steps.changed-files.outputs.files }}
         run: node .github/scripts/lineagelens-annotate.mjs
 

@@ -145,11 +145,8 @@ jobs:
           cp lineagelens-docs/shipping-modes.md       "${BUNDLE}/lineagelens-docs/"
           cp lineagelens-docs/lightweight-adapters.md "${BUNDLE}/lineagelens-docs/"
 
-          # GitHub Actions workflows (user drops into their own .github/workflows/)
-          cp .github/workflows/lineagelens-annotate.yml  "${BUNDLE}/lineagelens-github-actions/"
-          cp .github/workflows/lineagelens-risk-check.yml "${BUNDLE}/lineagelens-github-actions/"
-          cp .github/workflows/pr-policy-check.yml       "${BUNDLE}/lineagelens-github-actions/"
-          cp .github/workflows/provenance-review.yml     "${BUNDLE}/lineagelens-github-actions/"
+          # GitHub Actions workflow templates (user drops into their own .github/)
+          cp -r lineagelens-docs/ci-templates/. "${BUNDLE}/lineagelens-github-actions/"
 
           # README and scripts
           cp README.md                                      "${BUNDLE}/README.md"
@@ -206,11 +203,8 @@ jobs:
           cp lineagelens-docs/shipping-modes.md       "${BUNDLE}/lineagelens-docs/"
           cp lineagelens-docs/lightweight-adapters.md "${BUNDLE}/lineagelens-docs/"
 
-          # GitHub Actions workflows (user drops into their own .github/workflows/)
-          cp .github/workflows/lineagelens-annotate.yml   "${BUNDLE}/lineagelens-github-actions/"
-          cp .github/workflows/lineagelens-risk-check.yml "${BUNDLE}/lineagelens-github-actions/"
-          cp .github/workflows/pr-policy-check.yml        "${BUNDLE}/lineagelens-github-actions/"
-          cp .github/workflows/provenance-review.yml      "${BUNDLE}/lineagelens-github-actions/"
+          # GitHub Actions workflow templates (user drops into their own .github/)
+          cp -r lineagelens-docs/ci-templates/. "${BUNDLE}/lineagelens-github-actions/"
 
           # README and scripts
           cp README.md                                     "${BUNDLE}/README.md"
@@ -330,7 +324,7 @@ jobs:
 
           ASSETS=(
             "lineagelens-releases/base/lineagelens-base-${VERSION}.vsix#Base VS Code Extension (.vsix)"
-            "lineagelens-releases/lite/lineagelens-lite-${VERSION}.zip#Lite Bundle — SQLite, single container (.zip)"
+            "lineagelens-releases/lite/lineagelens-lite-${VERSION}.zip#Lite Bundle — SQLite, backend + proxy (.zip)"
             "lineagelens-releases/plus/lineagelens-plus-${VERSION}.zip#Plus Bundle — PostgreSQL, full governance (.zip)"
             "lineagelens-releases/max/lineagelens-max-${VERSION}.zip#Max Bundle — PostgreSQL + Neo4j, graph lineage (.zip)"
             "lineagelens-releases/verifier/lineagelens-verifier-${VERSION}.zip#Standalone offline Evidence Capsule verifier (.zip)"

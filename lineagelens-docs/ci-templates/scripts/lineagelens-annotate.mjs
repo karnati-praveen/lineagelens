@@ -3,12 +3,12 @@
 
 import { appendFileSync } from 'fs';
 
-const API_URL = process.env.LINEAGELENS_API_URL;
-const TOKEN = process.env.LINEAGELENS_TOKEN;
+const API_URL = process.env.LINEAGELENS_BACKEND_URL || process.env.LINEAGELENS_API_URL;
+const TOKEN = process.env.LINEAGELENS_API_KEY || process.env.LINEAGELENS_TOKEN;
 const changedFilesRaw = process.env.CHANGED_FILES ?? '';
 
 if (!API_URL || !TOKEN) {
-  console.log('LINEAGELENS_API_URL or LINEAGELENS_TOKEN not set — skipping annotation.');
+  console.log('LINEAGELENS_BACKEND_URL or LINEAGELENS_API_KEY not set — skipping annotation.');
   process.exit(0);
 }
 

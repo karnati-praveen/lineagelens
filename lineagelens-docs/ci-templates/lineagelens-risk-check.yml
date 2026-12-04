@@ -49,18 +49,26 @@ jobs:
             # Only check source code files
             case "$file" in
               *.py|*.js|*.ts|*.tsx|*.jsx|*.java|*.go|*.rs|*.rb|*.cs|*.cpp|*.c)
-                CODE=$(cat "$file" 2>/dev/null || echo "")
-                [ -z "$CODE" ] && continue
+                [ ! -s "$file" ] && continue
 
-                RESPONSE=$(curl -sf \
-                  -X POST "${LINEAGELENS_BACKEND_URL}/github/check" \
+                PAYLOAD=$(python3 - "$file" << 'PYEOF'
+          import json, sys
+          path = sys.argv[1]
+          with open(path, "r", encoding="utf-8", errors="replace") as fh:
+              code = fh.read()
+          print(json.dumps({"filePath": path, "code": code}))
+          PYEOF
+                )
+
+                RESPONSE=$(printf '%s' "$PAYLOAD" | curl -sf \
+                  -X POST "${LINEAGELENS_BACKEND_URL%/}/github/check" \
                   -H "Content-Type: application/json" \
                   -H "X-API-Key: ${LINEAGELENS_API_KEY}" \
-                  -d "{\"filePath\":\"${file}\",\"code\":$(echo "$CODE" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')}" \
+                  --data-binary @- \
                   2>&1) || { echo "Warning: LineageLens check failed for $file (backend unreachable)"; continue; }
 
-                RISK=$(echo "$RESPONSE" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("riskScore",0))' 2>/dev/null || echo "0")
-                PASSED=$(echo "$RESPONSE" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(str(d.get("passed",True)).lower())' 2>/dev/null || echo "true")
+                RISK=$(printf '%s' "$RESPONSE" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(int(d.get("riskScore",0)))' 2>/dev/null || echo "0")
+                PASSED=$(printf '%s' "$RESPONSE" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(str(d.get("passed",True)).lower())' 2>/dev/null || echo "true")
 
                 if [ "$RISK" -gt "$MAX_RISK" ] 2>/dev/null; then MAX_RISK=$RISK; fi
 
@@ -91,22 +99,27 @@ jobs:
       - name: Comment PR with risk summary
         if: github.event_name == 'pull_request' && always()
         uses: actions/github-script@v7
+        env:
+          MAX_RISK: ${{ steps.risk.outputs.max_risk }}
+          FAILED: ${{ steps.risk.outputs.failed }}
+          REPORT: ${{ steps.risk.outputs.report }}
         with:
           script: |
-            const maxRisk = '${{ steps.risk.outputs.max_risk }}';
-            const failed = '${{ steps.risk.outputs.failed }}' === '1';
+            const maxRisk = process.env.MAX_RISK || '0';
+            const failed = process.env.FAILED === '1';
             const status = failed ? '🔴 FAILED' : '🟢 PASSED';
+            const report = (process.env.REPORT || '').replace(/\\n/g, '\n').trim() || '_No source files changed_';
 
             const body = [
               `## LineageLens AI Risk Check ${status}`,
               `**Max risk score in this PR:** ${maxRisk}/100`,
               '',
-              '${{ steps.risk.outputs.report }}'.replace(/\\n/g, '\n') || '_No source files changed_',
+              report,
               '',
-              '_Powered by [LineageLens](https://github.com/KarnatiPraveen/lineagelens)_'
+              '_Powered by [LineageLens](https://github.com/karnati-praveen/lineagelens)_'
             ].join('\n');
 
-            github.rest.issues.createComment({
+            await github.rest.issues.createComment({
               issue_number: context.issue.number,
               owner: context.repo.owner,
               repo: context.repo.repo,

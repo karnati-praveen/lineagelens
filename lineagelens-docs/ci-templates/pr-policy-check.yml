@@ -2,7 +2,7 @@
 #   LINEAGELENS_BACKEND_URL: URL of your LineageLens backend (e.g. https://lineagelens.yourcompany.com)
 #
 # Required GitHub repository secrets (Settings → Secrets → Actions):
-#   LINEAGELENS_ACCESS_TOKEN: A valid LineageLens JWT access token or API key
+#   LINEAGELENS_API_KEY: A valid LineageLens API key (llk_...) or JWT access token
 #
 # Optional:
 #   LINEAGELENS_FAIL_ON_VIOLATION: Set to "true" to fail the PR check on high-risk violations
@@ -44,7 +44,8 @@ jobs:
         id: policy_check
         env:
           LINEAGELENS_BACKEND_URL: ${{ vars.LINEAGELENS_BACKEND_URL || 'http://localhost:8787' }}
-          LINEAGELENS_ACCESS_TOKEN: ${{ secrets.LINEAGELENS_ACCESS_TOKEN }}
+          LINEAGELENS_API_KEY: ${{ secrets.LINEAGELENS_API_KEY }}
+          LINEAGELENS_FAIL_ON_VIOLATION: ${{ vars.LINEAGELENS_FAIL_ON_VIOLATION || 'false' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
@@ -53,18 +54,18 @@ jobs:
         run: |
           python - << 'EOF'
           import os
-          import json
           import subprocess
           import sys
           import requests
 
           backend_url = os.environ.get("LINEAGELENS_BACKEND_URL", "http://localhost:8787").rstrip("/")
-          token = os.environ.get("LINEAGELENS_ACCESS_TOKEN", "")
+          token = os.environ.get("LINEAGELENS_API_KEY", "")
           github_token = os.environ.get("GITHUB_TOKEN", "")
           pr_number = os.environ.get("PR_NUMBER", "")
           repo = os.environ.get("REPO", "")
           base_sha = os.environ.get("BASE_SHA", "")
           head_sha = os.environ.get("HEAD_SHA", "")
+          fail_on_violation = os.environ.get("LINEAGELENS_FAIL_ON_VIOLATION", "false").lower() == "true"
 
           headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"} if token else {}
 
@@ -100,22 +101,71 @@ jobs:
                       risk = rec.get("riskScore") or 0
                       total_ai_lines += 1
                       if risk >= 80:
+                          line_no = max(1, int(rec.get("cursorLine") or 1))
                           violations.append({
                               "file": file_path,
-                              "uuid": rec.get("uuid"),
+                              "uuid": rec.get("uuid") or "",
                               "risk": risk,
                               "model": rec.get("modelName", "unknown"),
-                              "line": rec.get("cursorLine") or 1,
+                              "line": line_no,
                           })
                           annotations.append({
                               "path": file_path,
-                              "line": rec.get("cursorLine") or 1,
+                              "start_line": line_no,
+                              "end_line": line_no,
                               "annotation_level": "warning" if risk < 90 else "failure",
                               "message": f"High-risk AI insertion (risk={risk}) from {rec.get('modelName', 'unknown')}. UUID: {rec.get('uuid', '')}",
                               "title": "LineageLens: High-Risk AI Code",
                           })
               except Exception as e:
                   print(f"Warning: could not check {file_path}: {e}")
+
+          # Publish Check Run annotations (GitHub API accepts at most 50 per request)
+          if github_token and repo and head_sha:
+              gh_headers = {
+                  "Authorization": f"Bearer {github_token}",
+                  "Accept": "application/vnd.github+json",
+              }
+              conclusion = "failure" if (violations and fail_on_violation) else "success"
+              summary_text = (
+                  f"Files checked: {len(changed_files)} | AI insertions: {total_ai_lines} | "
+                  f"Policy violations: {len(violations)}"
+              )
+              try:
+                  check_resp = requests.post(
+                      f"https://api.github.com/repos/{repo}/check-runs",
+                      headers=gh_headers,
+                      json={
+                          "name": "LineageLens Policy Check",
+                          "head_sha": head_sha,
+                          "status": "completed",
+                          "conclusion": conclusion,
+                          "output": {
+                              "title": f"LineageLens: {len(violations)} policy violation(s)",
+                              "summary": summary_text,
+                              "annotations": annotations[:50],
+                          },
+                      },
+                      timeout=15,
+                  )
+                  check_run_id = check_resp.json().get("id") if check_resp.ok else None
+                  for start in range(50, len(annotations), 50):
+                      if not check_run_id:
+                          break
+                      requests.patch(
+                          f"https://api.github.com/repos/{repo}/check-runs/{check_run_id}",
+                          headers=gh_headers,
+                          json={
+                              "output": {
+                                  "title": f"LineageLens: {len(violations)} policy violation(s)",
+                                  "summary": summary_text,
+                                  "annotations": annotations[start:start + 50],
+                              }
+                          },
+                          timeout=15,
+                      )
+              except Exception as e:
+                  print(f"Warning: could not publish check-run annotations: {e}")
 
           # Post PR comment
           if github_token and pr_number and repo:
@@ -134,7 +184,7 @@ jobs:
               else:
                   comment_body += "✅ No high-risk AI insertions detected in changed files.\n"
 
-              comment_body += f"\n_Powered by [LineageLens](https://github.com/lineagelens/lineagelens) — AI code provenance._"
+              comment_body += "\n_Powered by [LineageLens](https://github.com/karnati-praveen/lineagelens) — AI code provenance._"
 
               try:
                   requests.post(
@@ -146,10 +196,12 @@ jobs:
               except Exception as e:
                   print(f"Warning: could not post PR comment: {e}")
 
+          for ann in annotations:
+              level = "error" if ann["annotation_level"] == "failure" else "warning"
+              print(f"::{level} file={ann['path']},line={ann['start_line']}::{ann['message']}")
+
           if violations:
               print(f"::warning::LineageLens found {len(violations)} high-risk AI insertion(s) in this PR.")
-              # Don't fail the build — warn only. Set fail_on_violation: true in vars to fail.
-              fail_on_violation = os.environ.get("LINEAGELENS_FAIL_ON_VIOLATION", "false").lower() == "true"
               if fail_on_violation:
                   sys.exit(1)
           else:

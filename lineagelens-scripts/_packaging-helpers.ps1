@@ -80,22 +80,15 @@ function Copy-Docs {
 }
 
 function Copy-GithubActionsWorkflows {
-    # Workflows the user drops into their own repo's .github/workflows/.
+    # Workflow templates + helper scripts the user drops into their own repo's .github/.
     param(
         [Parameter(Mandatory)] [string] $RepoRoot,
         [Parameter(Mandatory)] [string] $BundleRoot
     )
+    $src  = Join-Path $RepoRoot "lineagelens-docs\ci-templates"
     $dest = Join-Path $BundleRoot "lineagelens-github-actions"
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    $files = @(
-        "lineagelens-annotate.yml",
-        "lineagelens-risk-check.yml",
-        "pr-policy-check.yml",
-        "provenance-review.yml"
-    )
-    foreach ($f in $files) {
-        Copy-Item (Join-Path $RepoRoot ".github\workflows\$f") (Join-Path $dest $f) -Force
-    }
+    Copy-Item (Join-Path $src "*") $dest -Recurse -Force
 }
 
 function Copy-NativeBackendScripts {

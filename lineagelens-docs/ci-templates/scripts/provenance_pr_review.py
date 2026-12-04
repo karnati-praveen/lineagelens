@@ -155,8 +155,14 @@ def main() -> int:
 def load_env_config() -> EnvConfig:
     repository = require_env("GITHUB_REPOSITORY")
     github_token = require_env("GITHUB_TOKEN")
-    backend_base_url = require_env("BACKEND_API_BASE_URL").rstrip("/")
-    backend_jwt = require_env("BACKEND_API_JWT")
+    backend_base_url = (
+        optional_env("LINEAGELENS_BACKEND_URL")
+        or require_env("PROVENANCE_BACKEND_API_BASE_URL" if os.getenv("PROVENANCE_BACKEND_API_BASE_URL") else "BACKEND_API_BASE_URL")
+    ).rstrip("/")
+    backend_jwt = (
+        optional_env("LINEAGELENS_API_KEY")
+        or require_env("PROVENANCE_BACKEND_API_JWT" if os.getenv("PROVENANCE_BACKEND_API_JWT") else "BACKEND_API_JWT")
+    )
 
     event_path = require_env("GITHUB_EVENT_PATH")
     event_name = os.getenv("GITHUB_EVENT_NAME", "pull_request")
@@ -180,7 +186,7 @@ def load_env_config() -> EnvConfig:
         if not isinstance(pr, dict) or "number" not in pr:
             raise RuntimeError("GITHUB_EVENT_PATH does not contain pull_request payload.")
         pr_number = int(pr["number"])
-    workspace_id = optional_env("PROVENANCE_WORKSPACE_ID")
+    workspace_id = optional_env("LINEAGELENS_WORKSPACE_ID") or optional_env("PROVENANCE_WORKSPACE_ID")
 
     search_limit_raw = optional_env("PROVENANCE_SEARCH_LIMIT")
     if search_limit_raw:
