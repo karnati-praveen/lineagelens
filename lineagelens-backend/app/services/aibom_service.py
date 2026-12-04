@@ -108,13 +108,12 @@ async def generate_aibom(
             prev_hash=r.prev_hash,
             record_hash=r.record_hash,
             lifecycle_state=getattr(r, "lifecycle_state", None) or "active",
+            content_sha256=getattr(r, "content_sha256", None),
         )
         for r in chained
     ]
     is_segment = bool(date_from or date_to)
-    lifecycle_valid = await build_lifecycle_validator(
-        session, workspace_id, chain_rows, {str(r.uuid): getattr(r, "content_sha256", None) for r in chained}
-    )
+    lifecycle_valid = await build_lifecycle_validator(session, workspace_id, chain_rows)
     verdict = verify_chain_rows(
         chain_rows,
         lifecycle_valid,

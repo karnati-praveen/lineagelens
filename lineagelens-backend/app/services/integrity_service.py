@@ -115,6 +115,7 @@ def verify_aibom_signature(payload_json: str, signature: str) -> bool:
 
 BREAK_LIFECYCLE = "lifecycle_invalid"
 BREAK_PROMPT_COMMITMENT = "prompt_commitment_mismatch"
+BREAK_CONTENT_COMMITMENT = "content_commitment_mismatch"
 BREAK_HASH = "hash_mismatch"
 BREAK_LINK = "chain_break"
 
@@ -134,6 +135,7 @@ class ChainRow:
     prev_hash: str | None
     record_hash: str | None
     lifecycle_state: str = "active"  # active | redacted | deleted
+    content_sha256: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,12 +162,15 @@ def verify_chain_rows(
       1. scrubbed rows (redacted/deleted): ``lifecycle_valid(row)`` must hold;
       2. active rows: a retained plaintext prompt must still match its stored
          commitment;
-      3. active AND redacted rows: the recomputed chain hash must equal
+      3. active AND redacted rows: a retained plaintext inserted_code must still
+         match its stored content commitment (a signed lifecycle event later
+         commits to that digest, so it must not be forgeable beforehand);
+      4. active AND redacted rows: the recomputed chain hash must equal
          ``record_hash`` (redaction keeps inserted_code + the committed prompt
          digest, so the hash stays derivable; only a *deleted* row — whose
          inserted_code is gone — relies on the signed event binding
          ``record_hash`` instead);
-      4. ``prev_hash`` must equal the previous row's ``record_hash``.
+      5. ``prev_hash`` must equal the previous row's ``record_hash``.
     """
     states = {"active": 0, "validly_redacted": 0, "validly_deleted": 0}
     prev = genesis_prev
@@ -196,7 +201,19 @@ def verify_chain_rows(
                 )
 
         if state != "deleted":
-            prompt_sha = row.prompt_sha256 or (None if scrubbed else compute_prompt_sha256(row.prompt_messages))
+            if (
+                row.content_sha256 is not None
+                and row.inserted_code is not None
+                and compute_content_sha256(row.inserted_code) != row.content_sha256
+            ):
+                return _break(
+                    i,
+                    row,
+                    BREAK_CONTENT_COMMITMENT,
+                    expected_content_sha256=row.content_sha256,
+                    recomputed_content_sha256=compute_content_sha256(row.inserted_code),
+                )
+            prompt_sha = row.prompt_sha256 or compute_prompt_sha256(row.prompt_messages)
             expected = hash_fn(
                 record_uuid=row.uuid,
                 workspace_id=row.workspace_id,

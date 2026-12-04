@@ -22,7 +22,7 @@ the real tamper signal.
 
 import json
 from types import SimpleNamespace
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Sequence
 
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -314,7 +314,6 @@ async def build_lifecycle_validator(
     session: AsyncSession,
     workspace_id: str,
     rows: Sequence[ChainRow],
-    content_sha256: Mapping[str, str | None],
 ) -> Callable[[ChainRow], bool]:
     """Return ``lifecycle_valid(row)`` for ``integrity_service.verify_chain_rows``.
 
@@ -337,7 +336,7 @@ async def build_lifecycle_validator(
             workspace_id=row.workspace_id,
             record_hash=row.record_hash,
             prompt_sha256=row.prompt_sha256,
-            content_sha256=content_sha256.get(row.uuid),
+            content_sha256=row.content_sha256,
         )
         return event_binds_record(event, view, "deletion" if row.lifecycle_state == "deleted" else "redaction")
 

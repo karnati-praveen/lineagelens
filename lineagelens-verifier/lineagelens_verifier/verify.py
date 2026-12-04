@@ -165,6 +165,8 @@ def load_capsule(path: str) -> tuple[dict, dict, str, str, dict[str, bytes]]:
     manifest_json = json.loads(files["manifest.json"])
     if not isinstance(capsule_json, dict) or not isinstance(sig_doc, dict) or not isinstance(manifest_json, dict):
         raise ValueError("capsule.json, capsule.json.sig and manifest.json must be JSON objects")
+    if not isinstance(sig_doc.get("signature"), str) or not isinstance(sig_doc.get("publicKeyId"), str):
+        raise ValueError("capsule.json.sig must contain string 'signature' and 'publicKeyId'")
 
     manifest_files = {k: v for k, v in files.items() if k != "manifest.json"}
     return capsule_json, manifest_json, sig_doc["signature"], sig_doc["publicKeyId"], manifest_files

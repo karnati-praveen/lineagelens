@@ -6,9 +6,18 @@ from typing import List, Optional
 logger = logging.getLogger(__name__)
 
 def compute_merkle_root(hashes: List[str]) -> Optional[str]:
-    """Computes a basic Merkle Root from a list of SHA-256 hashes."""
+    """Computes a basic Merkle Root from a list of SHA-256 hashes.
+
+    An odd node is paired with itself, so [a, b, c] and [a, b, c, c] have the
+    SAME root (the CVE-2012-2459 ambiguity). Distinct leaves are therefore a
+    precondition and duplicates are refused rather than silently accepted;
+    chain hashes are always distinct (each commits to its record uuid and
+    predecessor).
+    """
     if not hashes:
         return None
+    if len(set(hashes)) != len(hashes):
+        raise ValueError("duplicate leaves make the Merkle root ambiguous")
         
     current_level = hashes[:]
     

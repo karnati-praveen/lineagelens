@@ -19,6 +19,7 @@ from app.core.security import (
 from app.db.models import ProvenanceRecord
 from app.db.session import get_db_session
 from app.services.integrity_service import (
+    BREAK_CONTENT_COMMITMENT,
     BREAK_HASH,
     BREAK_LIFECYCLE,
     BREAK_LINK,
@@ -45,6 +46,11 @@ def _message(verdict: ChainVerdict, row_uuid: str, lifecycle_state: str | None) 
             f"Prompt commitment mismatch at record {row_uuid}: stored prompt_sha256 "
             "does not match prompt_messages — record may have been tampered with."
         )
+    if verdict.reason == BREAK_CONTENT_COMMITMENT:
+        return (
+            f"Content commitment mismatch at record {row_uuid}: stored content_sha256 "
+            "does not match inserted_code — record may have been tampered with."
+        )
     if verdict.reason == BREAK_HASH:
         return (
             f"Hash mismatch at record {row_uuid}: stored hash does not match "
@@ -59,6 +65,7 @@ def _message(verdict: ChainVerdict, row_uuid: str, lifecycle_state: str | None) 
 _AUDIT_ACTION = {
     BREAK_LIFECYCLE: "integrity_verify_hash_break",
     BREAK_PROMPT_COMMITMENT: "integrity_verify_hash_break",
+    BREAK_CONTENT_COMMITMENT: "integrity_verify_hash_break",
     BREAK_HASH: "integrity_verify_hash_break",
     BREAK_LINK: "integrity_verify_chain_break",
 }
@@ -70,6 +77,8 @@ def _audit_details(verdict: ChainVerdict) -> dict:
         return {"lifecycle_state": d.get("lifecycle_state"), "reason": "missing_or_invalid_lifecycle_event"}
     if verdict.reason == BREAK_PROMPT_COMMITMENT:
         return {**d, "reason": "prompt_commitment_mismatch"}
+    if verdict.reason == BREAK_CONTENT_COMMITMENT:
+        return {**d, "reason": "content_commitment_mismatch"}
     if verdict.reason == BREAK_HASH:
         return {"expected_hash": d.get("expected_hash"), "stored_hash": d.get("stored_hash")}
     return {"expected_prev": d.get("expected_prev"), "stored_prev": d.get("stored_prev")}
@@ -139,12 +148,12 @@ async def verify_chain(
             prev_hash=r.prev_hash,
             record_hash=r.record_hash,
             lifecycle_state=r.lifecycle_state or "active",
+            content_sha256=r.content_sha256,
         )
         for r in db_rows
     ]
-    content_sha = {str(r.uuid): r.content_sha256 for r in db_rows}
 
-    _lifecycle_valid = await build_lifecycle_validator(session, workspace_id, rows, content_sha)
+    _lifecycle_valid = await build_lifecycle_validator(session, workspace_id, rows)
 
     verdict = verify_chain_rows(rows, _lifecycle_valid)
 

@@ -73,10 +73,14 @@ def compute_periodic_root(record_hashes: list[str]) -> str:
     """Simple binary Merkle root over a list of chain-head hashes (stdlib only).
 
     Order matters and must be stable across calls for the same input set —
-    callers pass already-sorted hashes.
+    callers pass already-sorted hashes. An odd node is paired with itself, so
+    [a, b, c] and [a, b, c, c] would share a root; duplicate leaves are
+    therefore refused (chain hashes are always distinct).
     """
     if not record_hashes:
         return hashlib.sha256(b"").hexdigest()
+    if len(set(record_hashes)) != len(record_hashes):
+        raise ValueError("duplicate leaves make the Merkle root ambiguous")
 
     level = [bytes.fromhex(h) for h in record_hashes]
     while len(level) > 1:
