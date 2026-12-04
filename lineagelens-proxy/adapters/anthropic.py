@@ -6,15 +6,13 @@ import logging
 from datetime import UTC, datetime
 
 from adapters.common import (
-    _annotate_edits,
     _background_tasks,
-    _get_ingest_fn,
+    _ensure_dict,
+    _hash_session_key,
+    _iter_sse_json_events,
     _looks_like_rejection,
-    _pending_edits,
-    _pending_edits_lock,
-    _PENDING_EDITS_MAX,
-    _SSE_DATA_PREFIX,
-    _SSE_DONE_MARKER,
+    _resolve_pending_edits_by_id,
+    _store_pending_edits_batch,
 )
 from adapters.contract import AdapterCapability
 
@@ -84,12 +82,6 @@ def _compute_prompt_context_id(prompt_context: dict) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()[:32]
 
 
-def _redact_arg_value(value: object) -> object:
-    """Apply secret redaction to a single argument value (recursive)."""
-    from ingest import _redact, _redact_value  # local import avoids circular at module load
-    return _redact_value(value)
-
-
 def _bound_arg(value: object) -> object:
     """Truncate long strings inside an argument value."""
     if isinstance(value, str):
@@ -103,8 +95,10 @@ def _bound_arg(value: object) -> object:
 
 def _sanitise_args(inp: dict) -> dict:
     """Redact secrets and size-bound all argument values."""
+    from ingest import _redact_value  # local import avoids circular at module load
+
     bounded = {k: _bound_arg(v) for k, v in inp.items()}
-    return _redact_arg_value(bounded)
+    return _redact_value(bounded)
 
 
 def _classify_agent_action_type(tool_name: str, inp: dict) -> str | None:
@@ -190,16 +184,7 @@ def _session_key(body_dict: dict, headers: dict) -> str:
         )
     elif not isinstance(system, str):
         system = str(system)
-
-    auth = ""
-    for header_name in ("authorization", "x-api-key", "Authorization", "X-Api-Key"):
-        v = headers.get(header_name)
-        if v:
-            auth = v[:24]
-            break
-
-    raw = f"{system[:4096]}|{auth}"
-    return hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:16]
+    return _hash_session_key("", system, headers)
 
 
 def _parse_anthropic_tool_use_to_edits(tool_use: dict) -> list[dict]:
@@ -325,19 +310,7 @@ def _extract_anthropic_tool_uses_from_sse(chunks: list[bytes]) -> list[dict]:
     tool_uses_by_index: dict[int, dict] = {}
     input_json_by_index: dict[int, list[str]] = {}
 
-    raw = "".join(c.decode("utf-8", errors="replace") for c in chunks)
-    for line in raw.split("\n"):
-        line = line.rstrip("\r")
-        if not line.startswith(_SSE_DATA_PREFIX):
-            continue
-        payload = line[5:].strip()
-        if payload in ("", _SSE_DONE_MARKER):
-            continue
-        try:
-            event = json.loads(payload)
-        except json.JSONDecodeError:
-            continue
-
+    for event in _iter_sse_json_events(chunks):
         etype = event.get("type", "")
 
         if etype == "content_block_start":
@@ -375,11 +348,10 @@ def _extract_anthropic_tool_uses_from_sse(chunks: list[bytes]) -> list[dict]:
     return list(tool_uses_by_index.values())
 
 
-def _extract_anthropic_tool_results(body: bytes) -> list[dict]:
+def _extract_anthropic_tool_results(body: bytes | dict) -> list[dict]:
     """Extract all tool_result blocks from an Anthropic request body's messages."""
-    try:
-        data = json.loads(body)
-    except Exception:
+    data = _ensure_dict(body)
+    if data is None:
         return []
     messages = data.get("messages")
     if not isinstance(messages, list):
@@ -466,28 +438,15 @@ async def _store_pending_edits(
     action ledger via POST /agent-actions.  Fail-open: action ledger errors
     never disrupt the code-edit capture or proxy forwarding paths.
     """
-    import time
-    now = time.time()
     ctx = prompt_context or {}
-    async with _pending_edits_lock:
-        if len(_pending_edits) >= _PENDING_EDITS_MAX:
-            to_drop = len(_pending_edits) - _PENDING_EDITS_MAX + len(tool_uses) + 1
-            for key in list(_pending_edits.keys())[:to_drop]:
-                _pending_edits.pop(key, None)
-
-        for tool_use in tool_uses:
-            edits = _parse_anthropic_tool_use_to_edits(tool_use)
-            if not edits:
-                continue
-            tool_use_id = tool_use.get("id", "")
-            if not tool_use_id:
-                continue
-            _annotate_edits(edits, ctx, routing_info, now)
-            _pending_edits[(session_key, tool_use_id)] = edits
-            logger.debug(
-                "pending edit: tool=%s file=%s id=%s",
-                edits[0].get("tool_name"), edits[0].get("file_path"), tool_use_id,
-            )
+    await _store_pending_edits_batch(
+        session_key,
+        tool_uses,
+        _parse_anthropic_tool_use_to_edits,
+        lambda tu, _edits: tu.get("id", ""),
+        prompt_context=ctx,
+        routing_info=routing_info,
+    )
 
     # Fire-and-forget: capture agent actions for ALL tool_uses (not just edits).
     try:
@@ -510,23 +469,6 @@ async def _resolve_pending_edits(
     provider: str,
 ) -> None:
     """Match tool_results to pending edits; flush resolved edits to backend."""
-    resolved: list[tuple[dict, str, str]] = []
-    async with _pending_edits_lock:
-        for result in tool_results:
-            tool_use_id = result.get("tool_use_id", "")
-            if not tool_use_id:
-                continue
-            key = (session_key, tool_use_id)
-            if key not in _pending_edits:
-                continue
-            status, error_message = _classify_tool_result(result)
-            for edit in _pending_edits.pop(key):
-                resolved.append((edit, status, error_message))
-
-    ingest_fn = _get_ingest_fn()
-    for edit, status, error_message in resolved:
-        task = asyncio.create_task(
-            ingest_fn(edit, session_key, status, error_message, provider)
-        )
-        _background_tasks.add(task)
-        task.add_done_callback(_background_tasks.discard)
+    await _resolve_pending_edits_by_id(
+        session_key, tool_results, "tool_use_id", _classify_tool_result, provider
+    )

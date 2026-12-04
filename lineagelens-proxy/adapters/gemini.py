@@ -1,6 +1,4 @@
 """Google Gemini CLI (functionCall / functionResponse) adapter for the LineageLens proxy."""
-import asyncio
-import hashlib
 import json
 import logging
 import re
@@ -8,18 +6,19 @@ import urllib.parse
 import uuid
 
 from adapters.common import (
-    _annotate_edits,
-    _background_tasks,
-    _get_ingest_fn,
+    _dispatch_resolved_edits,
+    _ensure_dict,
+    _hash_session_key,
+    _iter_sse_json_events,
     _pending_edits,
     _pending_edits_lock,
-    _PENDING_EDITS_MAX,
-    _SSE_DATA_PREFIX,
-    _SSE_DONE_MARKER,
+    _store_pending_edits_batch,
 )
 from adapters.contract import AdapterCapability
 
 logger = logging.getLogger("lineagelens-proxy")
+
+_GEMINI_MODEL_PATH_RE = re.compile(r"/models/([^:/]+)")
 
 # PART 5 #54 — each Gemini functionCall maps to exactly one edit (no
 # multi-file batch tool exists in _GEMINI_FILE_MUTATING_TOOLS), so
@@ -60,19 +59,7 @@ def _gemini_session_key(body_dict: dict, headers: dict) -> str:
     elif isinstance(si, str):
         instructions = si
 
-    auth = ""
-    for header_name in (
-        "x-goog-api-key", "X-Goog-Api-Key",
-        "authorization", "Authorization",
-        "x-api-key", "X-Api-Key",
-    ):
-        v = headers.get(header_name)
-        if v:
-            auth = v[:24]
-            break
-
-    raw = f"gemini|{instructions[:4096]}|{auth}"
-    return hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:16]
+    return _hash_session_key("gemini|", instructions, headers, include_goog=True)
 
 
 def _parse_gemini_function_call_to_edits(function_call: dict) -> list[dict]:
@@ -146,17 +133,11 @@ def _parse_gemini_function_call_to_edits(function_call: dict) -> list[dict]:
     return []
 
 
-def _extract_gemini_function_calls_from_body(body: bytes) -> list[dict]:
-    """Extract all functionCall parts from a non-streaming Gemini response."""
-    try:
-        data = json.loads(body)
-    except Exception:
-        return []
+def _collect_gemini_function_calls(data: dict, out: list[dict]) -> None:
+    """Append functionCall dicts found in a Gemini response payload."""
     candidates = data.get("candidates")
     if not isinstance(candidates, list):
-        return []
-
-    fcs: list[dict] = []
+        return
     for cand in candidates:
         if not isinstance(cand, dict):
             continue
@@ -168,7 +149,16 @@ def _extract_gemini_function_calls_from_body(body: bytes) -> list[dict]:
             continue
         for part in parts:
             if isinstance(part, dict) and isinstance(part.get("functionCall"), dict):
-                fcs.append(part["functionCall"])
+                out.append(part["functionCall"])
+
+
+def _extract_gemini_function_calls_from_body(body: bytes) -> list[dict]:
+    """Extract all functionCall parts from a non-streaming Gemini response."""
+    data = _ensure_dict(body)
+    if data is None:
+        return []
+    fcs: list[dict] = []
+    _collect_gemini_function_calls(data, fcs)
     return fcs
 
 
@@ -180,42 +170,15 @@ def _extract_gemini_function_calls_from_sse(chunks: list[bytes]) -> list[dict]:
     delta events — each functionCall arrives complete in one chunk.
     """
     fcs: list[dict] = []
-    raw = "".join(c.decode("utf-8", errors="replace") for c in chunks)
-    for line in raw.split("\n"):
-        line = line.rstrip("\r")
-        if not line.startswith(_SSE_DATA_PREFIX):
-            continue
-        payload = line[5:].strip()
-        if payload in ("", _SSE_DONE_MARKER):
-            continue
-        try:
-            chunk = json.loads(payload)
-        except json.JSONDecodeError:
-            continue
-
-        candidates = chunk.get("candidates")
-        if not isinstance(candidates, list):
-            continue
-        for cand in candidates:
-            if not isinstance(cand, dict):
-                continue
-            content = cand.get("content")
-            if not isinstance(content, dict):
-                continue
-            parts = content.get("parts")
-            if not isinstance(parts, list):
-                continue
-            for part in parts:
-                if isinstance(part, dict) and isinstance(part.get("functionCall"), dict):
-                    fcs.append(part["functionCall"])
+    for chunk in _iter_sse_json_events(chunks):
+        _collect_gemini_function_calls(chunk, fcs)
     return fcs
 
 
-def _extract_gemini_function_responses(body: bytes) -> list[dict]:
+def _extract_gemini_function_responses(body: bytes | dict) -> list[dict]:
     """Extract functionResponses from the LAST response-bearing message."""
-    try:
-        data = json.loads(body)
-    except Exception:
+    data = _ensure_dict(body)
+    if data is None:
         return []
     contents = data.get("contents")
     if not isinstance(contents, list):
@@ -244,7 +207,7 @@ def _extract_gemini_prompt_context(body_dict: dict, url: str) -> dict:
     model = ""
     try:
         path = urllib.parse.urlparse(url).path or ""
-        m = re.search(r"/models/([^:/]+)", path)
+        m = _GEMINI_MODEL_PATH_RE.search(path)
         if m:
             model = m.group(1)
     except Exception:
@@ -337,26 +300,14 @@ async def _store_gemini_pending_edits(
     routing_info: dict | None = None,
 ) -> None:
     """Parse Gemini functionCalls into edit records and store as pending."""
-    import time
-    now = time.time()
-    ctx = prompt_context or {}
-    async with _pending_edits_lock:
-        if len(_pending_edits) >= _PENDING_EDITS_MAX:
-            to_drop = len(_pending_edits) - _PENDING_EDITS_MAX + len(function_calls) + 1
-            for key in list(_pending_edits.keys())[:to_drop]:
-                _pending_edits.pop(key, None)
-
-        for fc in function_calls:
-            edits = _parse_gemini_function_call_to_edits(fc)
-            if not edits:
-                continue
-            synthetic_id = edits[0]["tool_use_id"]
-            _annotate_edits(edits, ctx, routing_info, now)
-            _pending_edits[(session_key, synthetic_id)] = edits
-            logger.debug(
-                "pending gemini edit: id=%s tool=%s file=%s",
-                synthetic_id, edits[0].get("tool_name", ""), edits[0].get("file_path", ""),
-            )
+    await _store_pending_edits_batch(
+        session_key,
+        function_calls,
+        _parse_gemini_function_call_to_edits,
+        lambda _fc, edits: edits[0]["tool_use_id"],
+        prompt_context=prompt_context,
+        routing_info=routing_info,
+    )
 
 
 async def _resolve_gemini_pending_edits(
@@ -411,10 +362,4 @@ async def _resolve_gemini_pending_edits(
             for edit in _pending_edits.pop(matched_key):
                 resolved.append((edit, status, error_message))
 
-    ingest_fn = _get_ingest_fn()
-    for edit, status, error_message in resolved:
-        task = asyncio.create_task(
-            ingest_fn(edit, session_key, status, error_message, provider)
-        )
-        _background_tasks.add(task)
-        task.add_done_callback(_background_tasks.discard)
+    _dispatch_resolved_edits(resolved, session_key, provider)

@@ -19,21 +19,22 @@ fully captured rather than falling through to lossy text-only capture.
 Everything is fail-open: a parse error never raises into the forwarding path.
 """
 import asyncio
-import hashlib
 import json
 import logging
 import re
+import time
 import urllib.parse
 
 from adapters.common import (
     _annotate_edits,
     _background_tasks,
+    _ensure_dict,
     _get_ingest_fn,
-    _pending_edits,
-    _pending_edits_lock,
-    _PENDING_EDITS_MAX,
-    _SSE_DATA_PREFIX,
-    _SSE_DONE_MARKER,
+    _hash_session_key,
+    _iter_sse_json_events,
+    _looks_like_tool_error,
+    _resolve_pending_edits_by_id,
+    _store_pending_edits_batch,
 )
 from adapters.codex import _parse_apply_patch_dsl
 from adapters.contract import AdapterCapability
@@ -101,15 +102,7 @@ def _openai_chat_session_key(body_dict: dict, headers: dict) -> str:
             system = _content_to_text(msg.get("content"))
             break
 
-    auth = ""
-    for header_name in ("authorization", "x-api-key", "Authorization", "X-Api-Key"):
-        v = headers.get(header_name)
-        if v:
-            auth = v[:24]
-            break
-
-    raw = f"openai-chat|{system[:4096]}|{auth}"
-    return hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:16]
+    return _hash_session_key("openai-chat|", system, headers)
 
 
 def _extract_openai_chat_prompt_context(body_dict: dict) -> dict:
@@ -141,15 +134,6 @@ def _extract_openai_chat_prompt_context(body_dict: dict) -> dict:
 
 
 # ── Tool-name → argument-shape table (A) ───────────────────────────────────────
-#
-# Recognition is by argument *shape* first; these name hints only help when the
-# shape is ambiguous. Keep this list extensible — new editor tools slot in here.
-_EDIT_TOOL_NAME_HINTS = frozenset({
-    "write_file", "write_to_file", "create_file", "createfile",
-    "edit_file", "replace_in_file", "str_replace_editor", "str_replace",
-    "str_replace_based_edit_tool", "apply_patch", "insert", "patch_file",
-    "full_file", "overwrite_file",
-})
 
 _PATH_KEYS = ("path", "file_path", "filename", "filepath", "file",
               "notebook_path", "target_file", "fileName", "filePath")
@@ -269,7 +253,7 @@ def _parse_openai_tool_call_to_edits(tool_call: dict) -> list[dict]:
 
 # ── Text-content edit parsers (B) ──────────────────────────────────────────────
 
-_PATH_LINE_RE = re.compile(r"[\w./\\-]+\.[\w]+$|/")
+_PATH_EXT_RE = re.compile(r"\.[A-Za-z0-9]{1,8}$")
 
 
 def _looks_like_path(line: str) -> bool:
@@ -277,7 +261,7 @@ def _looks_like_path(line: str) -> bool:
     s = line.strip().strip("`").strip()
     if not s or " " in s:
         return False
-    return ("/" in s) or bool(re.search(r"\.[A-Za-z0-9]{1,8}$", s))
+    return ("/" in s) or bool(_PATH_EXT_RE.search(s))
 
 
 def _filename_before(preamble: str) -> str:
@@ -397,6 +381,8 @@ _FILE_HINT_RE = re.compile(
     r"^\s*(?:#|//|/\*|--|;|<!--)?\s*(?:file|path)\s*[:=]\s*(.+?)\s*(?:\*/|-->)?\s*$",
     re.IGNORECASE,
 )
+_FENCE_INFO_PATH_RE = re.compile(r"(?:path|file)\s*=\s*([^\s]+)")
+_FENCE_TOK_RE = re.compile(r"[\w.\-/]+\.[A-Za-z0-9]{1,8}")
 
 
 def _path_from_fence_info(info: str) -> str:
@@ -404,11 +390,11 @@ def _path_from_fence_info(info: str) -> str:
     info = info.strip()
     if not info:
         return ""
-    m = re.search(r"(?:path|file)\s*=\s*([^\s]+)", info)
+    m = _FENCE_INFO_PATH_RE.search(info)
     if m:
         return m.group(1).strip()
     for tok in info.split():
-        if "/" in tok or re.fullmatch(r"[\w.\-/]+\.[A-Za-z0-9]{1,8}", tok):
+        if "/" in tok or _FENCE_TOK_RE.fullmatch(tok):
             return tok
     return ""
 
@@ -549,23 +535,11 @@ def _extract_openai_choices_from_sse(chunks: list[bytes]) -> list[dict]:
     Content and tool-call argument fragments are accumulated per choice index
     (and per tool_calls[].index) across SSE chunks before parsing.
     """
-    content_by_choice: dict[int, str] = {}
+    content_by_choice: dict[int, list[str]] = {}
     tools_by_choice: dict[int, dict[int, dict]] = {}
     legacy_by_choice: dict[int, dict] = {}
 
-    raw = "".join(c.decode("utf-8", errors="replace") for c in chunks)
-    for line in raw.split("\n"):
-        line = line.rstrip("\r")
-        if not line.startswith(_SSE_DATA_PREFIX):
-            continue
-        payload = line[5:].strip()
-        if payload in ("", _SSE_DONE_MARKER):
-            continue
-        try:
-            event = json.loads(payload)
-        except json.JSONDecodeError:
-            continue
-
+    for event in _iter_sse_json_events(chunks):
         for choice in (event.get("choices") or []):
             if not isinstance(choice, dict):
                 continue
@@ -576,9 +550,11 @@ def _extract_openai_choices_from_sse(chunks: list[bytes]) -> list[dict]:
 
             c = delta.get("content")
             if isinstance(c, str) and c:
-                content_by_choice[ci] = content_by_choice.get(ci, "") + c
+                content_by_choice.setdefault(ci, []).append(c)
             elif isinstance(c, list):
-                content_by_choice[ci] = content_by_choice.get(ci, "") + _content_to_text(c)
+                txt = _content_to_text(c)
+                if txt:
+                    content_by_choice.setdefault(ci, []).append(txt)
 
             for tc in (delta.get("tool_calls") or []):
                 if not isinstance(tc, dict):
@@ -625,7 +601,7 @@ def _extract_openai_choices_from_sse(chunks: list[bytes]) -> list[dict]:
             })
         result.append({
             "index": ci,
-            "content": content_by_choice.get(ci, ""),
+            "content": "".join(content_by_choice.get(ci, ())),
             "tool_calls": tcs,
         })
     return result
@@ -633,11 +609,10 @@ def _extract_openai_choices_from_sse(chunks: list[bytes]) -> list[dict]:
 
 # ── Tool-result resolution (D) ─────────────────────────────────────────────────
 
-def _extract_openai_tool_results(body: bytes) -> list[dict]:
+def _extract_openai_tool_results(body: bytes | dict) -> list[dict]:
     """Extract role:"tool" result messages (tool_call_id + content) from a request."""
-    try:
-        data = json.loads(body)
-    except Exception:
+    data = _ensure_dict(body)
+    if data is None:
         return []
     messages = data.get("messages")
     if not isinstance(messages, list):
@@ -664,14 +639,7 @@ def _classify_openai_tool_result(result: dict) -> tuple[str, str]:
     lower = content.lower()
     if "reject" in lower or "deni" in lower or "declined" in lower or "permission" in lower:
         return ("rejected", content[:500])
-    if (
-        lower.startswith("error")
-        or "failed" in lower
-        or "could not" in lower
-        or "no such file" in lower
-        or "not found" in lower
-        or "did not match" in lower
-    ):
+    if _looks_like_tool_error(lower):
         return ("errored", content[:500])
     return ("applied", "")
 
@@ -685,31 +653,14 @@ async def _store_openai_pending_edits(
     routing_info: dict | None = None,
 ) -> int:
     """Parse tool_calls into edit records, store as pending. Returns count stored."""
-    import time
-    now = time.time()
-    ctx = prompt_context or {}
-    stored = 0
-    async with _pending_edits_lock:
-        if len(_pending_edits) >= _PENDING_EDITS_MAX:
-            to_drop = len(_pending_edits) - _PENDING_EDITS_MAX + len(tool_calls) + 1
-            for key in list(_pending_edits.keys())[:to_drop]:
-                _pending_edits.pop(key, None)
-
-        for tc in tool_calls:
-            edits = _parse_openai_tool_call_to_edits(tc)
-            if not edits:
-                continue
-            call_id = tc.get("id", "")
-            if not call_id:
-                continue
-            _annotate_edits(edits, ctx, routing_info, now)
-            _pending_edits[(session_key, call_id)] = edits
-            stored += 1
-            logger.debug(
-                "pending openai-chat edit: call_id=%s verb=%s file=%s",
-                call_id, edits[0].get("verb", ""), edits[0].get("file_path", ""),
-            )
-    return stored
+    return await _store_pending_edits_batch(
+        session_key,
+        tool_calls,
+        _parse_openai_tool_call_to_edits,
+        lambda tc, _edits: tc.get("id", ""),
+        prompt_context=prompt_context,
+        routing_info=routing_info,
+    )
 
 
 async def _ingest_openai_text_edits(
@@ -724,7 +675,6 @@ async def _ingest_openai_text_edits(
     Text edits carry no tool_call_id, so there is no later result message to
     resolve them against — they are flushed immediately as "applied".
     """
-    import time
     now = time.time()
     _annotate_edits(text_edits, prompt_context or {}, routing_info, now)
     ingest_fn = _get_ingest_fn()
@@ -811,23 +761,10 @@ async def _resolve_openai_pending_edits(
     provider: str,
 ) -> None:
     """Match tool-result messages to pending edits and flush to backend."""
-    resolved: list[tuple[dict, str, str]] = []
-    async with _pending_edits_lock:
-        for result in tool_results:
-            call_id = result.get("tool_call_id", "")
-            if not call_id:
-                continue
-            key = (session_key, call_id)
-            if key not in _pending_edits:
-                continue
-            status, error_message = _classify_openai_tool_result(result)
-            for edit in _pending_edits.pop(key):
-                resolved.append((edit, status, error_message))
-
-    ingest_fn = _get_ingest_fn()
-    for edit, status, error_message in resolved:
-        task = asyncio.create_task(
-            ingest_fn(edit, session_key, status, error_message, provider)
-        )
-        _background_tasks.add(task)
-        task.add_done_callback(_background_tasks.discard)
+    await _resolve_pending_edits_by_id(
+        session_key,
+        tool_results,
+        "tool_call_id",
+        _classify_openai_tool_result,
+        provider,
+    )

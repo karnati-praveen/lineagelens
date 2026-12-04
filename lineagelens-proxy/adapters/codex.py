@@ -1,20 +1,16 @@
 """OpenAI Codex CLI (Responses API) adapter for the LineageLens proxy."""
-import asyncio
-import hashlib
 import json
 import logging
 import urllib.parse
 
 from adapters.common import (
-    _annotate_edits,
-    _background_tasks,
-    _get_ingest_fn,
+    _ensure_dict,
+    _hash_session_key,
+    _iter_sse_json_events,
     _looks_like_rejection,
-    _pending_edits,
-    _pending_edits_lock,
-    _PENDING_EDITS_MAX,
-    _SSE_DATA_PREFIX,
-    _SSE_DONE_MARKER,
+    _looks_like_tool_error,
+    _resolve_pending_edits_by_id,
+    _store_pending_edits_batch,
 )
 from adapters.contract import AdapterCapability
 
@@ -63,15 +59,7 @@ def _codex_session_key(body_dict: dict, headers: dict) -> str:
                     instructions = content
                 break
 
-    auth = ""
-    for header_name in ("authorization", "x-api-key", "Authorization", "X-Api-Key"):
-        v = headers.get(header_name)
-        if v:
-            auth = v[:24]
-            break
-
-    raw = f"codex|{instructions[:4096]}|{auth}"
-    return hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:16]
+    return _hash_session_key("codex|", instructions, headers)
 
 
 # Upper bound on the apply_patch DSL string we will tokenize. The patch comes
@@ -228,19 +216,7 @@ def _extract_codex_function_calls_from_sse(chunks: list[bytes]) -> list[dict]:
     calls_by_index: dict[int, dict] = {}
     args_deltas_by_index: dict[int, list[str]] = {}
 
-    raw = "".join(c.decode("utf-8", errors="replace") for c in chunks)
-    for line in raw.split("\n"):
-        line = line.rstrip("\r")
-        if not line.startswith(_SSE_DATA_PREFIX):
-            continue
-        payload = line[5:].strip()
-        if payload in ("", _SSE_DONE_MARKER):
-            continue
-        try:
-            event = json.loads(payload)
-        except json.JSONDecodeError:
-            continue
-
+    for event in _iter_sse_json_events(chunks):
         etype = event.get("type", "")
         idx = event.get("output_index", 0)
 
@@ -286,11 +262,10 @@ def _extract_codex_function_calls_from_sse(chunks: list[bytes]) -> list[dict]:
     return list(calls_by_index.values())
 
 
-def _extract_codex_function_call_outputs(body: bytes) -> list[dict]:
+def _extract_codex_function_call_outputs(body: bytes | dict) -> list[dict]:
     """Extract function_call_output items from a Responses API request body."""
-    try:
-        data = json.loads(body)
-    except Exception:
+    data = _ensure_dict(body)
+    if data is None:
         return []
     inputs = data.get("input")
     if not isinstance(inputs, list):
@@ -344,14 +319,7 @@ def _classify_codex_function_call_output(item: dict) -> tuple[str, str]:
     lower = output.lower()
     if _looks_like_rejection(lower):
         return ("rejected", output[:500])
-    if (
-        lower.startswith("error")
-        or "failed" in lower
-        or "could not" in lower
-        or "no such file" in lower
-        or "not found" in lower
-        or "did not match" in lower
-    ):
+    if _looks_like_tool_error(lower):
         return ("errored", output[:500])
     return ("applied", "")
 
@@ -363,28 +331,14 @@ async def _store_codex_pending_edits(
     routing_info: dict | None = None,
 ) -> None:
     """Parse Codex function_calls into edit records and store as pending."""
-    import time
-    now = time.time()
-    ctx = prompt_context or {}
-    async with _pending_edits_lock:
-        if len(_pending_edits) >= _PENDING_EDITS_MAX:
-            to_drop = len(_pending_edits) - _PENDING_EDITS_MAX + len(function_calls) + 1
-            for key in list(_pending_edits.keys())[:to_drop]:
-                _pending_edits.pop(key, None)
-
-        for fc in function_calls:
-            edits = _parse_codex_function_call_to_edits(fc)
-            if not edits:
-                continue
-            call_id = fc.get("call_id", "") or fc.get("id", "")
-            if not call_id:
-                continue
-            _annotate_edits(edits, ctx, routing_info, now)
-            _pending_edits[(session_key, call_id)] = edits
-            logger.debug(
-                "pending codex edit: call_id=%s verb=%s file=%s",
-                call_id, edits[0].get("verb", ""), edits[0].get("file_path", ""),
-            )
+    await _store_pending_edits_batch(
+        session_key,
+        function_calls,
+        _parse_codex_function_call_to_edits,
+        lambda fc, _edits: fc.get("call_id", "") or fc.get("id", ""),
+        prompt_context=prompt_context,
+        routing_info=routing_info,
+    )
 
 
 async def _resolve_codex_pending_edits(
@@ -393,23 +347,10 @@ async def _resolve_codex_pending_edits(
     provider: str,
 ) -> None:
     """Match function_call_outputs to pending edits and flush to backend."""
-    resolved: list[tuple[dict, str, str]] = []
-    async with _pending_edits_lock:
-        for output_item in function_call_outputs:
-            call_id = output_item.get("call_id", "")
-            if not call_id:
-                continue
-            key = (session_key, call_id)
-            if key not in _pending_edits:
-                continue
-            status, error_message = _classify_codex_function_call_output(output_item)
-            for edit in _pending_edits.pop(key):
-                resolved.append((edit, status, error_message))
-
-    ingest_fn = _get_ingest_fn()
-    for edit, status, error_message in resolved:
-        task = asyncio.create_task(
-            ingest_fn(edit, session_key, status, error_message, provider)
-        )
-        _background_tasks.add(task)
-        task.add_done_callback(_background_tasks.discard)
+    await _resolve_pending_edits_by_id(
+        session_key,
+        function_call_outputs,
+        "call_id",
+        _classify_codex_function_call_output,
+        provider,
+    )
