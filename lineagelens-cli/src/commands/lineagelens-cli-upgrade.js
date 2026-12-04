@@ -6,6 +6,7 @@ const readline = require('node:readline');
 const { spawnSync } = require('node:child_process');
 const { checkDocker, runComposeSync } = require('../utils/lineagelens-cli-docker');
 const { envFilePath } = require('../utils/lineagelens-cli-env');
+const { lockFilePermissions } = require('../utils/lineagelens-cli-fsperm');
 const { out, err, isJsonMode } = require('../utils/lineagelens-cli-output');
 
 const COMPOSE_DIR = path.join(__dirname, '..', '..', 'deploy');
@@ -73,6 +74,7 @@ async function upgrade(mode, opts = {}) {
     }
   } else {
     fs.writeFileSync(backupFile, pgResult.stdout);
+    lockFilePermissions(backupFile);
     if (!isJsonMode()) {
       console.log(`Backup saved: ${backupFile}  (${(pgResult.stdout.length / 1024).toFixed(1)} KB)`);
     }

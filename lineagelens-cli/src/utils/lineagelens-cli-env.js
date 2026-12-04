@@ -85,7 +85,7 @@ async function ensureEnv(mode, opts = {}) {
     // Generated separately so a leaked JWT_SECRET_KEY cannot also decrypt DB fields.
     FIELD_ENCRYPTION_KEY: keep('FIELD_ENCRYPTION_KEY', randomSecret(32)),
     EXPLAIN_LLM_API_KEY: keep('EXPLAIN_LLM_API_KEY', ''),
-    PROXY_INGEST_TOKEN: keep('PROXY_INGEST_TOKEN', ''),
+    PROXY_INGEST_TOKEN: keep('PROXY_INGEST_TOKEN', '') || randomSecret(32),
     PROXY_UPSTREAM_URL: keep('PROXY_UPSTREAM_URL', 'https://api.anthropic.com'),
     PROXY_WORKSPACE_ID: keep('PROXY_WORKSPACE_ID', 'proxy-capture'),
     BACKEND_LOG_LEVEL: keep('BACKEND_LOG_LEVEL', ''),

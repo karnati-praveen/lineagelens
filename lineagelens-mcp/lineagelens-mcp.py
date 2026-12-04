@@ -6,16 +6,14 @@ Connects to a running LineageLens backend and surfaces search, record lookup,
 governance insights, and plain-English explanations as MCP tools.
 
 Recommended authentication (Plus / Max tiers):
-    Set LINEAGELENS_API_KEY to a key created in the dashboard under API Keys.
-    The MCP server sends it as an ``X-API-Key`` header.
+    Set LINEAGELENS_API_KEY to a key created in the dashboard under API Keys (``llk_...``).
+    The MCP server sends it as ``Authorization: Bearer <key>``, which the backend
+    accepts across /search, /provenance, /insights/dashboard, /explain, /report,
+    /workspaces, and /incidents.
 
-    NOTE: The current backend routes used by this server (/search, /provenance,
-    /insights/dashboard, /explain) accept JWT Bearer tokens only — they do NOT
-    yet accept X-API-Key.  Until those endpoints are updated the API key will be
-    rejected with a 401 and you will see a clear error naming the endpoint.
-    Use LINEAGELENS_ACCESS_TOKEN (a pre-obtained JWT) or
+    Alternatively, use LINEAGELENS_ACCESS_TOKEN (a pre-obtained JWT) or
     LINEAGELENS_USERNAME + LINEAGELENS_PASSWORD (dedicated read-only member
-    account, NOT an admin) as the fallback auth in the meantime.
+    account, NOT an admin).
 
 Environment variables (evaluated in precedence order):
     LINEAGELENS_API_KEY       API key from dashboard → API Keys (preferred)
@@ -59,10 +57,8 @@ mcp = FastMCP(
         "RECOMMENDED SETUP (Plus / Max):\n"
         "  1. In the LineageLens dashboard go to Settings → API Keys and create a key.\n"
         "  2. Set LINEAGELENS_API_KEY=<key> and LINEAGELENS_BACKEND_URL=<url>.\n"
-        "  Note: the query endpoints (/search, /provenance, /insights, /explain) currently\n"
-        "  require JWT auth. If you see a 401 error naming one of these endpoints, use\n"
-        "  LINEAGELENS_ACCESS_TOKEN (a pre-obtained JWT) or LINEAGELENS_USERNAME +\n"
-        "  LINEAGELENS_PASSWORD with a dedicated read-only member account (not admin).\n\n"
+        "  Alternatively, set LINEAGELENS_ACCESS_TOKEN (a pre-obtained JWT) or\n"
+        "  LINEAGELENS_USERNAME + LINEAGELENS_PASSWORD with a dedicated read-only member account.\n\n"
         "AUTH PRECEDENCE: LINEAGELENS_API_KEY > LINEAGELENS_ACCESS_TOKEN > username/password.\n\n"
         "TOKEN LIFECYCLE: JWT tokens are cached in memory and refreshed automatically on 401.\n"
         "If authentication fails persistently, restart the MCP server — it will re-login.\n\n"
@@ -218,13 +214,10 @@ async def _req(method: str, path: str, **kwargs: Any) -> Any:
 
         # ── Auth header — precedence: API key > static JWT > username/password ──
         if _API_KEY:
-            # API keys are sent as X-API-Key, not as Bearer tokens.
-            # The backend's query endpoints (/search, /provenance, /insights/dashboard,
-            # /explain) currently only accept JWT Bearer auth — they do NOT accept
-            # X-API-Key.  If the backend returns 401 we surface a named-endpoint error
-            # instead of attempting a JWT re-login, since that would ignore the
-            # caller's explicit intent to use API key auth.
-            headers = {**kwargs.pop("headers", {}), "X-API-Key": _API_KEY}
+            # The backend accepts API keys (llk_...) via Authorization: Bearer
+            # across all authenticated query endpoints (/search, /provenance,
+            # /insights/dashboard, /explain, /report/usage, /workspaces, /incidents).
+            headers = {**kwargs.pop("headers", {}), "Authorization": f"Bearer {_API_KEY}"}
             try:
                 resp = await client.request(method, full_url, headers=headers, **kwargs)
             except httpx.ConnectError:
@@ -237,9 +230,7 @@ async def _req(method: str, path: str, **kwargs: Any) -> Any:
             if resp.status_code == 401:
                 raise RuntimeError(
                     f"API key was rejected by {path}. "
-                    "The endpoint requires a JWT Bearer token, not an API key. "
-                    "Set LINEAGELENS_ACCESS_TOKEN or LINEAGELENS_USERNAME + "
-                    "LINEAGELENS_PASSWORD to use JWT auth for this endpoint."
+                    "Verify LINEAGELENS_API_KEY is active, unrevoked, and has the required scopes."
                 )
         else:
             token = await _get_valid_token(client)

@@ -10,7 +10,7 @@ const KNOWN_ERRORS = [
   },
   {
     pattern: /pull access denied|not found/i,
-    hint: 'Image not found. Check your internet connection and try: docker pull ghcr.io/lineagelens/backend:latest',
+    hint: 'Image not found. Check your internet connection and try: docker pull ghcr.io/karnati-praveen/lineagelens-backend:latest',
   },
   {
     pattern: /no space left on device/i,
