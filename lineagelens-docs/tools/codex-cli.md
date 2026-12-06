@@ -19,7 +19,7 @@ Capture method: Proxy (`OPENAI_BASE_URL`). The proxy parses the OpenAI Responses
 
 2. Export the env var in the shell where you run `codex`:
    ```bash
-   export OPENAI_BASE_URL=http://localhost:8788
+   export OPENAI_BASE_URL=http://localhost:8788/v1
    ```
 
 3. Run Codex normally. Requests are forwarded to `api.openai.com` (or `OPENAI_UPSTREAM_URL` if set).

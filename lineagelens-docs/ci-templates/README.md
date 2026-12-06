@@ -13,7 +13,15 @@ In your repository **Settings → Secrets and variables → Actions**:
 - **Variable (optional, `provenance-review.yml`):** `LINEAGELENS_WORKSPACE_ID` — workspace slug to scope file searches
 - **Variable (optional, `pr-policy-check.yml`):** `LINEAGELENS_FAIL_ON_VIOLATION` — set to `"true"` to fail the job on high-risk violations
 
-## Templates
+## Zero-backend template (Hooks + `git notes`)
+
+| Workflow | Script dependency | What it does |
+|---|---|---|
+| [`lineagelens-pr-review.yml`](lineagelens-pr-review.yml) | *(none — uses `GITHUB_TOKEN` only)* | Reads `refs/notes/agent-trace` from git notes and comments on PRs with AI-generated lines, prompts, risk signals, and **unreviewed AI code** |
+
+Install it automatically along with agent hooks via `npx lineagelens-cli init`.
+
+## Templates (Plus / Max backend)
 
 | Workflow | Script dependency | What it does |
 |---|---|---|
