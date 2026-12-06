@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import uuid as uuid_pkg
 from dataclasses import dataclass, field
@@ -10,12 +11,13 @@ from typing import Any
 
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.core.audit import log_audit_event
 from app.db.models import ProvenanceRecord, RecallCampaign
+from app.services.record_crypto import reveal_records
 
-
-_VALID_QUARANTINE_STATUSES = {"active", "flagged", "quarantined", "cleared"}
+logger = logging.getLogger(__name__)
 
 # Cap on descendants returned per blast-radius query. Hitting the cap means the
 # graph was reachable and queried but the result was truncated — that must be
@@ -108,6 +110,7 @@ async def find_affected_records(
 
     stmt = (
         select(ProvenanceRecord)
+        .options(defer(ProvenanceRecord.embedding_vector))
         .where(and_(*filters))
         .order_by(ProvenanceRecord.timestamp_iso.desc())
         .limit(limit)
@@ -120,11 +123,17 @@ async def find_affected_records(
             compiled = re.compile(prompt_pattern_regex, re.IGNORECASE)
         except re.error:
             return []
-        records = [
-            r for r in records
-            if r.prompt_messages is not None
-            and compiled.search(str(r.prompt_messages))
-        ]
+        if records:
+            # Prompts are stored encrypted at rest; decrypt only the bounded,
+            # SQL-narrowed candidate set in memory via one batched key lookup.
+            revealed_map = await reveal_records(session, records)
+            matched: list[ProvenanceRecord] = []
+            for r in records:
+                rev = revealed_map.get(str(r.uuid))
+                prompt_val = rev.prompt_messages if (rev is not None and rev.available) else None
+                if prompt_val is not None and compiled.search(str(prompt_val)):
+                    matched.append(r)
+            records = matched
 
     return records
 

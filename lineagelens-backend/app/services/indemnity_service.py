@@ -87,32 +87,70 @@ async def _fetch_records_for_scope(
     return list(tagged.scalars().all())
 
 
+def _as_utc(value: datetime | None) -> datetime:
+    if value is None:
+        return datetime.min.replace(tzinfo=UTC)
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+# HumanReviewAttestation.verdict -> the ReviewQueue-style vocabulary used below.
+_ATTESTATION_VERDICT_STATUS = {"approved": "approved", "changes_requested": "rejected"}
+
+
 async def _get_review_status(
     session: AsyncSession,
     workspace_id: str,
     record_uuid: str,
+    scope_refs: tuple[str, ...] = (),
 ) -> str:
     """Return the human-review status for a single record.
 
     Values: "approved" | "rejected" | "pending" | "unknown"
-    "unknown" means no ReviewQueue entry exists.
-    """
-    from app.db.models import ReviewQueue
+    "unknown" means no review evidence exists at all.
 
-    result = await session.execute(
-        select(ReviewQueue.status).where(
+    Two review mechanisms exist and BOTH count (human_review_service documents
+    that attestations close the ``require_human_review`` gate):
+      * ReviewQueue rows keyed by record uuid (pending/approved/rejected), and
+      * signed HumanReviewAttestation rows keyed by a scope ref — the record uuid
+        itself, or one of ``scope_refs`` (e.g. the PR/release ref being evaluated).
+    The most recent piece of evidence wins.
+    """
+    from app.db.models import HumanReviewAttestation, ReviewQueue
+
+    candidates: list[tuple[datetime, str]] = []
+
+    rq = await session.execute(
+        select(ReviewQueue.status, ReviewQueue.updated_at, ReviewQueue.created_at).where(
             ReviewQueue.workspace_id == workspace_id,
             ReviewQueue.record_uuid == record_uuid,
         )
         .order_by(ReviewQueue.updated_at.desc())
         .limit(1)
     )
-    row = result.one_or_none()
-    if row is None:
+    row = rq.one_or_none()
+    if row is not None:
+        status = (row[0] or "unknown").lower()
+        if status in {"approved", "rejected", "pending"}:
+            candidates.append((_as_utc(row[1] or row[2]), status))
+
+    refs = {record_uuid, *scope_refs}
+    hra = await session.execute(
+        select(HumanReviewAttestation.verdict, HumanReviewAttestation.created_at).where(
+            HumanReviewAttestation.workspace_id == workspace_id,
+            HumanReviewAttestation.scope_ref.in_(refs),
+        )
+        .order_by(HumanReviewAttestation.created_at.desc())
+        .limit(1)
+    )
+    att = hra.one_or_none()
+    if att is not None:
+        mapped = _ATTESTATION_VERDICT_STATUS.get((att[0] or "").lower())
+        if mapped is not None:
+            candidates.append((_as_utc(att[1]), mapped))
+
+    if not candidates:
         return "unknown"
-    # ReviewQueue uses: pending | approved | rejected
-    status = (row[0] or "unknown").lower()
-    return status if status in {"approved", "rejected", "pending"} else "unknown"
+    return max(candidates, key=lambda c: c[0])[1]
 
 
 # ── Eligibility evaluation ────────────────────────────────────────────────────
@@ -188,8 +226,10 @@ async def evaluate_eligibility(
                 )
 
         # Human-review check (Prompt 3 will populate ReviewQueue; until then → "unknown")
-        review_status = await _get_review_status(session, workspace_id, uid)
         if require_human_review:
+            review_status = await _get_review_status(
+                session, workspace_id, uid, (scope_ref, f"{scope}:{scope_ref}")
+            )
             if review_status == "unknown":
                 if not unknown_review_pass:
                     eligible = False

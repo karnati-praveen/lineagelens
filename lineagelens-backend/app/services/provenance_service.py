@@ -10,18 +10,19 @@ import re
 import uuid as uuid_pkg
 from typing import Any
 
-from sqlalchemy import Text, and_, cast, desc, func, or_, select, update
+from sqlalchemy import and_, desc, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import defer
 
 from app.core.assurance_states import prompt_availability_state
 from app.core.config import Settings
 from app.core.evidence import classify_record_claims
 from app.core.security import AuthContext
-from app.db.models import ProvenanceRecord, ProvenanceTag, ReviewQueue, RecordEncryptionKey
+from app.db.models import ProvenanceRecord, ProvenanceTag, RecordEncryptionKey, ReviewQueue
+from app.db.sql_helpers import dashless, uuid_key
 from app.schemas.provenance import SearchRequest, decode_cursor, encode_cursor
 from app.services.ast_normalizer import normalize_ast_tokens
-from app.services.encryption_service import generate_key, encrypt_payload
 from app.services.embedding_service import (
     SEMANTIC_UNAVAILABLE_WARNING,
     generate_embedding,
@@ -34,7 +35,14 @@ from app.services.integrity_service import (
     compute_record_hash,
 )
 from app.services.neo4j_service import Neo4jLineageService
-from app.services.risk_service import compute_risk_score
+from app.services.record_crypto import (
+    RevealedFields,
+    apply_revealed,
+    reveal_records,
+    scrub_provenance_payload,
+    seal_fields,
+)
+from app.services.risk_service import RISK_LEVEL_RANGES, compute_risk_score
 
 
 logger = logging.getLogger(__name__)
@@ -139,17 +147,22 @@ async def ingest_provenance_event(
     ast_snapshot.setdefault("languageDetected", language_hint)
     ast_snapshot.setdefault("normalizedTokenCount", len(ast_tokens))
 
-    embedding_text = compose_embedding_text(payload)
+    # The vector is only ever read by _vector_search, which requires
+    # VECTOR_SEARCH_ENABLED. Computing (and persisting ~256 floats of JSON) for
+    # every record while that is off is pure ingest latency.
+    _need_embedding = bool(getattr(settings, "vector_search_enabled", False))
+    embedding_text = compose_embedding_text(payload) if _need_embedding else ""
     # For OpenAI embeddings the network round-trip can take up to 10 s; defer to
     # a background task so the ingest response isn't blocked on it.  Hash-based
     # embeddings are instant and stay in the critical path.
     _defer_embedding = (
-        getattr(settings, "embedding_provider", "hash") == "openai"
+        _need_embedding
+        and getattr(settings, "embedding_provider", "hash") == "openai"
         and bool(getattr(settings, "embedding_api_key", None))
         and app_state is not None
         and hasattr(app_state, "db_session_factory")
     )
-    if _defer_embedding:
+    if _defer_embedding or not _need_embedding:
         embedding_vector = None
     else:
         embedding_vector = await generate_embedding(embedding_text, settings.pgvector_dimension, settings)
@@ -170,12 +183,28 @@ async def ingest_provenance_event(
         file_path=payload.file_path,
     )
 
-    enc_key = generate_key()
-    
-    enc_prompt = {"_ciphertext": encrypt_payload(enc_key, payload.prompt_messages)} if payload.prompt_messages is not None else None
-    enc_context = {"_ciphertext": encrypt_payload(enc_key, payload.surrounding_context)} if payload.surrounding_context is not None else None
-    enc_snapshot = {"_ciphertext": encrypt_payload(enc_key, payload.context_snapshot)} if payload.context_snapshot is not None else None
-    enc_raw = encrypt_payload(enc_key, payload.raw_model_response) if payload.raw_model_response is not None else None
+    sealed = seal_fields(
+        prompt_messages=payload.prompt_messages,
+        surrounding_context=payload.surrounding_context,
+        context_snapshot=payload.context_snapshot,
+        raw_model_response=payload.raw_model_response,
+    )
+    # The client payload duplicated every sealed field in plaintext; strip those
+    # copies so the ciphertext columns are the only place the content lives.
+    stored_payload = scrub_provenance_payload(
+        payload.provenance_payload,
+        sealed_values=(
+            payload.prompt_messages,
+            payload.surrounding_context,
+            payload.context_snapshot,
+            payload.raw_model_response,
+        ),
+        keep=(payload.inserted_text,),
+    )
+    # agentTool used to be filtered inside the (encrypted) context snapshot, which
+    # could never match. Keep just that one short label in plaintext.
+    if isinstance(payload.context_snapshot, dict) and isinstance(payload.context_snapshot.get("agentTool"), str):
+        stored_payload["agentTool"] = payload.context_snapshot["agentTool"]
 
     record = ProvenanceRecord(
         uuid=payload.record_uuid,
@@ -187,19 +216,19 @@ async def ingest_provenance_event(
         cursor_line=payload.cursor_line,
         cursor_column=payload.cursor_column,
         timestamp_iso=timestamp,
-        prompt_messages=enc_prompt,
+        prompt_messages=sealed.prompt_messages,
         model_name=payload.model_name,
         model_parameters=payload.model_parameters,
-        raw_model_response=enc_raw,
+        raw_model_response=sealed.raw_model_response,
         inserted_code=payload.inserted_text,
-        surrounding_context=enc_context,
-        context_snapshot=enc_snapshot,
+        surrounding_context=sealed.surrounding_context,
+        context_snapshot=sealed.context_snapshot,
         embeddings=embeddings,
         ast_snapshot=ast_snapshot,
         embedding_vector=embedding_vector,
         embedding_model=settings.embedding_model_name,
         risk_score=risk_score_value,
-        provenance_payload=payload.provenance_payload,
+        provenance_payload=stored_payload,
         routing_decision=payload.routing_decision,
         confidence_breakdown=payload.confidence_breakdown,
         is_encrypted=True,
@@ -207,7 +236,7 @@ async def ingest_provenance_event(
 
     key_record = RecordEncryptionKey(
         record_uuid=str(payload.record_uuid),
-        encryption_key=enc_key
+        encryption_key=sealed.key,
     )
 
     try:
@@ -241,7 +270,6 @@ async def ingest_provenance_event(
             neo4j_service=neo4j_service,
         )
 
-        await session.refresh(record)
         from app.services.insights_service import invalidate_insights_cache
 
         invalidate_insights_cache(record.workspace_id)
@@ -495,14 +523,15 @@ async def _keyword_search(
     offset: int,
     limit: int,
 ) -> tuple[list[tuple[ProvenanceRecord, float | None]], list[str], int | None, str | None]:
+    """Token search over file path, model name and inserted code.
+
+    Prompts are stored encrypted, so they are deliberately *not* searchable here
+    (see ``record_crypto``). Candidates are narrowed in SQL, scored from three
+    plaintext columns only (no ORM entities, no JSON blobs), and only the
+    requested page is hydrated into full records.
+    """
     tokens = tokenize_query(query_text)
 
-    # Push token matching into the database to avoid loading thousands of full
-    # rows into Python just to discard them.  We check the three most-selective
-    # text columns; inserted_code is included because it's the primary payload.
-    # FTS5 (SQLite) / tsvector+GIN (Postgres) would do this with an index; this
-    # LIKE approach avoids requiring a schema migration while still cutting the
-    # Python-side work significantly.
     db_filters = list(filters)
     if tokens:
         like_conditions: list[object] = []
@@ -514,32 +543,40 @@ async def _keyword_search(
 
     keyword_scan_limit = min((offset + limit) * 10, 2000)
     statement = (
-        select(ProvenanceRecord)
+        select(
+            ProvenanceRecord.id,
+            ProvenanceRecord.file_path,
+            ProvenanceRecord.model_name,
+            ProvenanceRecord.inserted_code,
+            ProvenanceRecord.timestamp_iso,
+        )
         .where(and_(*db_filters))
         .order_by(desc(ProvenanceRecord.timestamp_iso))
         .limit(keyword_scan_limit)
     )
 
     result = await session.execute(statement)
-    records = result.scalars().all()
+    scored: list[tuple[float, datetime, int]] = []
+    for row in result:
+        score = score_keyword_fields(row.file_path, row.inserted_code, row.model_name, tokens)
+        if score > 0:
+            scored.append((score, row.timestamp_iso, row.id))
 
-    rows_with_scores: list[tuple[ProvenanceRecord, float | None]] = [
-        (record, score)
-        for record in records
-        for score in (score_keyword_match(record, tokens),)
-        if score > 0
-    ]
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    page = scored[offset : offset + limit]
 
-    rows_with_scores.sort(
-        key=lambda item: (
-            item[1] if isinstance(item[1], (int, float)) else 0.0,
-            item[0].timestamp_iso,
-        ),
-        reverse=True,
-    )
+    by_id: dict[int, ProvenanceRecord] = {}
+    if page:
+        hydrate = await session.execute(
+            select(ProvenanceRecord)
+            .options(defer(ProvenanceRecord.embedding_vector))
+            .where(ProvenanceRecord.id.in_([item[2] for item in page]))
+        )
+        by_id = {record.id: record for record in hydrate.scalars()}
 
+    rows = [(by_id[item[2]], item[0]) for item in page if item[2] in by_id]
     warnings = ["Vector search is disabled; using keyword fallback search."]
-    return rows_with_scores[offset : offset + limit], warnings, len(rows_with_scores), None
+    return rows, warnings, len(scored), None
 
 
 def _apply_cursor_filter(
@@ -599,6 +636,7 @@ async def _listing_search(
 
     statement = (
         select(ProvenanceRecord)
+        .options(defer(ProvenanceRecord.embedding_vector))
         .where(and_(*cursor_filters))
         .order_by(desc(ProvenanceRecord.timestamp_iso), ProvenanceRecord.uuid)
         .offset(offset)
@@ -654,7 +692,11 @@ def serialize_provenance_record(
     record: ProvenanceRecord,
     score: float | None = None,
     model_durability: int | None = None,
+    revealed: RevealedFields | None = None,
 ) -> dict[str, Any]:
+    # ``revealed`` carries the decrypted prompt/context for callers that have
+    # authorized the read (see serialize_provenance_records). Without it an
+    # encrypted record is serialized with no sealed content — never ciphertext.
     # DB columns are the source of truth — stored client JSON must never
     # shadow server-computed values (spoofed riskScore/cost/isRedacted fix).
     payload = dict(record.provenance_payload or {})
@@ -672,7 +714,10 @@ def serialize_provenance_record(
     payload["tokenCount"] = record.token_count
     payload["costUsd"] = record.cost_usd
     payload["isRedacted"] = record.is_redacted
-    payload["contextSnapshot"] = record.context_snapshot
+    if revealed is None and not getattr(record, "is_encrypted", False):
+        payload["contextSnapshot"] = record.context_snapshot  # legacy plaintext row
+    else:
+        apply_revealed(payload, revealed)
     payload["astSnapshot"] = record.ast_snapshot
     payload["embeddings"] = record.embeddings
     payload["lineageNodeId"] = record.lineage_node_id
@@ -710,45 +755,63 @@ def serialize_provenance_record(
     return payload
 
 
+async def serialize_provenance_records(
+    session: AsyncSession,
+    records: list[ProvenanceRecord],
+    *,
+    scores: list[float | None] | None = None,
+    model_durability: int | None = None,
+) -> list[dict[str, Any]]:
+    """Serialize records for an authorized caller, decrypting sealed fields.
+
+    One batched key lookup for the whole list; deleting a record's key row
+    (crypto-shredding) simply makes its content come back empty.
+    """
+    revealed = await reveal_records(session, records)
+    return [
+        serialize_provenance_record(
+            record,
+            score=scores[i] if scores is not None else None,
+            model_durability=model_durability,
+            revealed=revealed[str(record.uuid)],
+        )
+        for i, record in enumerate(records)
+    ]
+
+
 def tokenize_query(query_text: str) -> list[str]:
     tokens = re.findall(r"[A-Za-z0-9_@.-]+", query_text.lower())
     return [token for token in tokens if token]
 
 
-def score_keyword_match(record: ProvenanceRecord, tokens: list[str]) -> float:
+def score_keyword_fields(
+    file_path: str | None,
+    inserted_code: str | None,
+    model_name: str | None,
+    tokens: list[str],
+) -> float:
+    """Relevance in [0, 1] from the plaintext, searchable columns."""
     if not tokens:
         return 0.0
 
-    fields = {
-        "file_path": (record.file_path or "").lower(),
-        "inserted_code": (record.inserted_code or "").lower(),
-        "prompt_blob": json.dumps(record.prompt_messages or {}, sort_keys=True, default=str).lower(),
-        "model_name": (record.model_name or "").lower(),
-        "payload_blob": json.dumps(record.provenance_payload or {}, sort_keys=True, default=str).lower(),
-    }
+    path = (file_path or "").lower()
+    code = (inserted_code or "").lower()
+    model = (model_name or "").lower()
 
-    total_score = sum(_score_token(token, fields) for token in tokens)
-    max_score = len(tokens) * 10.0
+    total_score = 0.0
+    for token in tokens:
+        if token in path:
+            total_score += 3.0
+        if token in code:
+            total_score += 2.0
+        if token in model:
+            total_score += 2.0
 
-    if max_score <= 0:
-        return 0.0
-
-    return round(total_score / max_score, 6)
+    return round(total_score / (len(tokens) * _MAX_TOKEN_SCORE), 6)
 
 
-def _score_token(token: str, fields: dict[str, str]) -> float:
-    score = 0.0
-    if token in fields["file_path"]:
-        score += 3.0
-    if token in fields["inserted_code"]:
-        score += 2.0
-    if token in fields["prompt_blob"]:
-        score += 2.0
-    if token in fields["model_name"]:
-        score += 2.0
-    if token in fields["payload_blob"]:
-        score += 1.0
-    return score
+# 3 (path) + 2 (code) + 2 (model): the best a single token can score.
+_MAX_TOKEN_SCORE = 7.0
 
 
 def to_similarity(distance: object) -> float:
@@ -757,26 +820,6 @@ def to_similarity(distance: object) -> float:
 
     similarity = 1.0 - float(distance)
     return round(max(-1.0, min(1.0, similarity)), 6)
-
-
-def to_nullable_string(value: object) -> str | None:
-    if isinstance(value, str):
-        trimmed = value.strip()
-        return trimmed if trimmed else None
-
-    if value is None:
-        return None
-
-    text = str(value).strip()
-    return text if text else None
-
-
-_RISK_LEVEL_RANGES: dict[str, tuple[int, int]] = {
-    "critical": (85, 100),
-    "high": (65, 84),
-    "medium": (35, 64),
-    "low": (0, 34),
-}
 
 
 def build_workspace_record_filters(search: SearchRequest, workspace_id: str) -> list[object]:
@@ -817,8 +860,8 @@ def build_workspace_record_filters(search: SearchRequest, workspace_id: str) -> 
     risk_level = getattr(search, "risk_level", None)
     if risk_level:
         level_lower = risk_level.strip().lower()
-        if level_lower in _RISK_LEVEL_RANGES:
-            lo, hi = _RISK_LEVEL_RANGES[level_lower]
+        if level_lower in RISK_LEVEL_RANGES:
+            lo, hi = RISK_LEVEL_RANGES[level_lower]
             filters.append(ProvenanceRecord.risk_score >= lo)
             filters.append(ProvenanceRecord.risk_score <= hi)
 
@@ -848,11 +891,16 @@ def build_workspace_record_filters(search: SearchRequest, workspace_id: str) -> 
             ProvenanceRecord.provenance_payload["captureStatus"].as_string() == capture_status
         )
 
-    # agent_tool filter — from contextSnapshot->agentTool
+    # agent_tool filter — agentTool is persisted in plaintext at ingest (the
+    # context snapshot itself is encrypted and cannot be queried); fallback to
+    # context_snapshot for legacy unencrypted rows.
     agent_tool = getattr(search, "agent_tool", None)
     if agent_tool:
         filters.append(
-            ProvenanceRecord.context_snapshot["agentTool"].as_string() == agent_tool
+            or_(
+                ProvenanceRecord.provenance_payload["agentTool"].as_string() == agent_tool,
+                ProvenanceRecord.context_snapshot["agentTool"].as_string() == agent_tool,
+            )
         )
 
     # has_prompt
@@ -876,56 +924,39 @@ def build_workspace_record_filters(search: SearchRequest, workspace_id: str) -> 
     if tags:
         clean_tags = [t.strip().lower() for t in tags if t.strip()]
         for tag_val in clean_tags:
-            tag_subq = (
-                select(func.replace(ProvenanceTag.record_uuid, "-", ""))
-                .where(
-                    and_(
-                        ProvenanceTag.workspace_id == workspace_id,
-                        ProvenanceTag.tag == tag_val,
-                    )
+            tag_subq = select(dashless(ProvenanceTag.record_uuid)).where(
+                and_(
+                    ProvenanceTag.workspace_id == workspace_id,
+                    ProvenanceTag.tag == tag_val,
                 )
-                .scalar_subquery()
             )
-            filters.append(
-                func.replace(cast(ProvenanceRecord.uuid, Text), "-", "").in_(tag_subq)
-            )
+            filters.append(uuid_key(ProvenanceRecord.uuid).in_(tag_subq))
 
     # reviewStatus filter — unreviewed / pending / reviewed
     #
-    # SQLite stores Uuid columns as 32-char hex without dashes; String columns
-    # (ReviewQueue.record_uuid, ProvenanceTag.record_uuid) store standard
-    # "xxxxxxxx-xxxx-..." format.  Stripping dashes from both sides before
-    # comparing makes the IN/NOT IN work on both SQLite and Postgres.
+    # ReviewQueue.record_uuid is dashed text while ProvenanceRecord.uuid is a
+    # native Uuid; ``uuid_key``/``dashless`` (app.db.sql_helpers) put both in the
+    # same dashless form without hiding the record-side index on SQLite.
     review_status = getattr(search, "review_status", None)
     if review_status:
-        _uuid_hex = func.replace(cast(ProvenanceRecord.uuid, Text), "-", "")
+        record_key = uuid_key(ProvenanceRecord.uuid)
         if review_status == "unreviewed":
-            queued_uuids = (
-                select(func.replace(ReviewQueue.record_uuid, "-", ""))
-                .where(ReviewQueue.workspace_id == workspace_id)
-                .scalar_subquery()
+            queued_uuids = select(dashless(ReviewQueue.record_uuid)).where(
+                ReviewQueue.workspace_id == workspace_id
             )
-            filters.append(_uuid_hex.not_in(queued_uuids))
+            filters.append(record_key.not_in(queued_uuids))
         elif review_status == "pending":
-            pending_uuids = (
-                select(func.replace(ReviewQueue.record_uuid, "-", ""))
-                .where(
-                    ReviewQueue.workspace_id == workspace_id,
-                    ReviewQueue.status == "pending",
-                )
-                .scalar_subquery()
+            pending_uuids = select(dashless(ReviewQueue.record_uuid)).where(
+                ReviewQueue.workspace_id == workspace_id,
+                ReviewQueue.status == "pending",
             )
-            filters.append(_uuid_hex.in_(pending_uuids))
+            filters.append(record_key.in_(pending_uuids))
         elif review_status == "reviewed":
-            reviewed_uuids = (
-                select(func.replace(ReviewQueue.record_uuid, "-", ""))
-                .where(
-                    ReviewQueue.workspace_id == workspace_id,
-                    ReviewQueue.status.in_(["approved", "rejected", "deferred"]),
-                )
-                .scalar_subquery()
+            reviewed_uuids = select(dashless(ReviewQueue.record_uuid)).where(
+                ReviewQueue.workspace_id == workspace_id,
+                ReviewQueue.status.in_(["approved", "rejected", "deferred"]),
             )
-            filters.append(_uuid_hex.in_(reviewed_uuids))
+            filters.append(record_key.in_(reviewed_uuids))
 
     # modelFamily filter — case-insensitive prefix match on model_name
     model_family = getattr(search, "model_family", None)
@@ -943,15 +974,11 @@ def build_workspace_record_filters(search: SearchRequest, workspace_id: str) -> 
     category = getattr(search, "category", None)
     if category:
         tag_val = f"ai-category:{category}"
-        cat_subq = (
-            select(func.replace(ProvenanceTag.record_uuid, "-", ""))
-            .where(
-                ProvenanceTag.workspace_id == workspace_id,
-                ProvenanceTag.tag == tag_val,
-            )
-            .scalar_subquery()
+        cat_subq = select(dashless(ProvenanceTag.record_uuid)).where(
+            ProvenanceTag.workspace_id == workspace_id,
+            ProvenanceTag.tag == tag_val,
         )
-        filters.append(func.replace(cast(ProvenanceRecord.uuid, Text), "-", "").in_(cat_subq))
+        filters.append(uuid_key(ProvenanceRecord.uuid).in_(cat_subq))
 
     return filters
 

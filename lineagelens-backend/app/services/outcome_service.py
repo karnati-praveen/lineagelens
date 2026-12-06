@@ -35,7 +35,7 @@ import statistics
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import log_audit_event
@@ -350,36 +350,6 @@ async def compute_durability(
     # Sort best-first; groups with insufficient evidence (score=None) sort last.
     results.sort(key=lambda x: x["durabilityScore"] if x["durabilityScore"] is not None else -1, reverse=True)
     return results
-
-
-async def ingest_git_outcome(
-    session: AsyncSession,
-    *,
-    workspace_id: str,
-    record_uuid: str,
-    outcome_type: str,
-    observed_at: datetime | None = None,
-    detail_json: dict | None = None,
-    user_id: str | None = None,
-) -> tuple[RecordOutcome, bool]:
-    """Map a git-derived signal (revert/rewrite by human) into a RecordOutcome.
-
-    Validates that the record exists and belongs to the workspace before recording.
-    outcome_type must be 'reverted' or 'rewritten_by_human'.
-    """
-    if outcome_type not in {"reverted", "rewritten_by_human"}:
-        raise ValueError("ingest_git_outcome only accepts reverted or rewritten_by_human")
-
-    return await record_outcome(
-        session,
-        workspace_id=workspace_id,
-        record_uuid=record_uuid,
-        outcome_type=outcome_type,
-        source="git",
-        observed_at=observed_at,
-        detail_json=detail_json,
-        user_id=user_id,
-    )
 
 
 async def list_outcomes_for_workspace(

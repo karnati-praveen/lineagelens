@@ -56,9 +56,9 @@ def _ser_workspace(ws: Workspace) -> dict:
 async def create_workspace(
     payload: WorkspaceCreateRequest,
     session: Annotated[AsyncSession, Depends(get_db_session)],
-    auth: Annotated[AuthContext, Depends(get_current_auth_context)],
+    auth: Annotated[AuthContext, Depends(require_admin)],
 ) -> dict:
-    """Create a new isolated workspace. The calling user is recorded as owner."""
+    """Create a new isolated workspace (admin only). The calling user is recorded as owner."""
     new_id = payload.workspace_id or str(uuid_pkg.uuid4())
 
     existing = await session.execute(

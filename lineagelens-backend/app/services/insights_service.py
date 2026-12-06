@@ -9,6 +9,7 @@ from typing import Any
 
 from sqlalchemy import and_, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.core.model_names import normalize_model_name as _canonical_normalize_model_name
 from app.db.models import ProvenanceRecord, RecallCampaign, UserAccount
@@ -17,12 +18,13 @@ from app.services.provenance_service import (
     build_workspace_record_filters,
     serialize_provenance_record,
 )
+from app.services.risk_service import RISK_LEVEL_RANGES, risk_level_for_score
 from app.services.team_service import build_team_member_stats
 
 
 # Configurable thresholds — override via Settings if needed
-HIGH_RISK_THRESHOLD = 65
-CRITICAL_RISK_THRESHOLD = 85
+HIGH_RISK_THRESHOLD = RISK_LEVEL_RANGES["high"][0]
+CRITICAL_RISK_THRESHOLD = RISK_LEVEL_RANGES["critical"][0]
 AGENT_SESSION_GAP_SECONDS = 20 * 60
 MAX_DASHBOARD_RECORDS = 2000
 
@@ -62,6 +64,7 @@ async def get_insights_dashboard_payload(
 
     statement = (
         select(ProvenanceRecord)
+        .options(defer(ProvenanceRecord.embedding_vector))
         .where(and_(*build_workspace_record_filters(search, workspace_id)))
         .order_by(desc(ProvenanceRecord.timestamp_iso))
         .limit(MAX_DASHBOARD_RECORDS + 1)
@@ -1021,10 +1024,6 @@ def parse_timestamp(value: Any) -> datetime:
         return datetime(1, 1, 1, tzinfo=UTC)
 
 
-def to_record(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
 def pick_first(source: dict[str, Any], path_candidates: list[list[str]]) -> Any:
     for path in path_candidates:
         value = get_at_path(source, path)
@@ -1067,10 +1066,4 @@ def to_number(value: Any) -> float | None:
 
 
 def to_risk_level(score: int) -> str:
-    if score >= CRITICAL_RISK_THRESHOLD:
-        return "critical"
-    if score >= HIGH_RISK_THRESHOLD:
-        return "high"
-    if score >= 35:
-        return "medium"
-    return "low"
+    return risk_level_for_score(score)

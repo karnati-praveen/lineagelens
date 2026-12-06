@@ -14,6 +14,30 @@ from __future__ import annotations
 import re
 from typing import Any
 
+# ── Single source of truth for risk-level bands ──────────────────────────────
+# Used by the search filter (riskLevel), the search facets and the insights
+# dashboard. They previously disagreed (facets bucketed at 80/60/30, filters at
+# 85/65/35), so a facet's count did not match what clicking it returned.
+RISK_LEVEL_FLOORS: tuple[tuple[str, int], ...] = (
+    ("critical", 85),
+    ("high", 65),
+    ("medium", 35),
+    ("low", 0),
+)
+RISK_LEVEL_RANGES: dict[str, tuple[int, int]] = {
+    "critical": (85, 100),
+    "high": (65, 84),
+    "medium": (35, 64),
+    "low": (0, 34),
+}
+
+
+def risk_level_for_score(score: int | float) -> str:
+    for level, floor in RISK_LEVEL_FLOORS:
+        if score >= floor:
+            return level
+    return "low"
+
 
 # Detection patterns for dangerous constructs in AI-generated code.
 # These are regex strings used to scan insertions — they are never executed.

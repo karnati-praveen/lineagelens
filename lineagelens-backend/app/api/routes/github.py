@@ -4,18 +4,17 @@ import hashlib
 import hmac
 import json
 import logging
-from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import log_audit_event
 from app.core.encryption import decrypt_field, encrypt_field
-from app.core.security import AuthContext, get_current_auth_context, require_admin
-from app.db.models import ApiKey, GithubIntegration
+from app.core.security import AuthContext, api_key_header_auth, get_current_auth_context, require_admin
+from app.db.models import GithubIntegration
 from app.db.session import get_db_session
 from app.services.risk_service import compute_risk_score
 
@@ -41,28 +40,7 @@ class CodeCheckRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
 
-async def _authenticate_api_key(
-    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
-    session: AsyncSession = Depends(get_db_session),
-) -> tuple[str, str]:
-    """Authenticate via X-API-Key header. Returns (workspace_id, user_id)."""
-    if not x_api_key:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="X-API-Key header required for CI/CD authentication.",
-        )
-    key_hash = hashlib.sha256(x_api_key.encode()).hexdigest()
-    result = await session.execute(
-        select(ApiKey).where(ApiKey.key_hash == key_hash, ApiKey.is_active.is_(True))
-    )
-    ak = result.scalar_one_or_none()
-    if ak is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or revoked API key.")
-    if ak.expires_at and ak.expires_at < datetime.now(UTC):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API key has expired.")
-    ak.last_used_at = datetime.now(UTC)
-    await session.commit()
-    return ak.workspace_id, ak.user_id
+_authenticate_api_key = api_key_header_auth()
 
 
 @router.post("/check")

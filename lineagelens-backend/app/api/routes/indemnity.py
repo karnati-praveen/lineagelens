@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.attestation import SignedAttestation, get_public_key_hex, verify_attestation_with_db_registry
 from app.core.mode_guard import require_non_solo, require_plan
-from app.core.security import AuthContext, ensure_workspace_scope, get_current_auth_context, require_admin
+from app.core.security import AuthContext, get_current_auth_context, require_admin
 from app.db.models import Attestation, IndemnityCertificate, IndemnityPolicy
 from app.db.session import get_db_session
 from app.services.indemnity_service import issue_certificate

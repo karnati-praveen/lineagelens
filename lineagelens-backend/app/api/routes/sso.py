@@ -24,6 +24,7 @@ from app.core.security import (
 )
 from app.db.models import OidcProvider, UserAccount
 from app.db.session import get_db_session
+from app.services.team_service import ensure_seat_available
 from app.services.oidc_service import (
     build_auth_url,
     consume_state_async,
@@ -246,12 +247,16 @@ async def sso_callback(
 
     redirect_uri = str(request.base_url).rstrip("/") + "/auth/sso/callback"
 
+    from app.core.encryption import decrypt_field
     try:
-        from app.core.encryption import decrypt_field
-        try:
-            provider_secret = decrypt_field(provider.client_secret or "")
-        except ValueError:
-            provider_secret = provider.client_secret or ""
+        provider_secret = decrypt_field(provider.client_secret or "")
+    except ValueError:
+        # Fail closed: never present the "enc:" ciphertext to the IdP as if it
+        # were the client secret (leaks ciphertext, and can never authenticate).
+        logger.error("SSO provider %s client_secret could not be decrypted.", provider.id)
+        raise HTTPException(status_code=502, detail="SSO provider secret could not be decrypted.")
+
+    try:
         discovery_doc = await fetch_discovery_doc(provider.issuer)
         tokens = await exchange_code(
             code=code,
@@ -289,6 +294,7 @@ async def sso_callback(
     user = user_result.scalar_one_or_none()
 
     if user is None:
+        await ensure_seat_available(session, settings)
         user = UserAccount(
             username=sso_username,
             password_hash=hash_password(secrets.token_urlsafe(32)),

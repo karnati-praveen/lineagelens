@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.core.security import AuthContext, get_client_ip, get_current_auth_context, require_admin
+from app.core.security import AuthContext, get_client_ip, require_admin, require_auth_rate_limit
 from app.db.models import PairingCode, Workspace
 from app.db.session import get_db_session
 from app.services.pairing_service import (
@@ -136,7 +136,7 @@ async def revoke_connect_code(
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
-@router.post("/connect/redeem")
+@router.post("/connect/redeem", dependencies=[Depends(require_auth_rate_limit)])
 async def redeem_connect_code(
     payload: ConnectCodeRedeem,
     session: Annotated[AsyncSession, Depends(get_db_session)],

@@ -31,13 +31,15 @@ BACKEND_TOKEN = "test-ingest-token-abc123"
 @pytest.fixture(scope="module", autouse=True)
 def set_backend_token():
     """Ensure BACKEND_INGEST_TOKEN is set for the internal endpoint tests."""
+    from app.core.config import get_settings
+
     os.environ["BACKEND_INGEST_TOKEN"] = BACKEND_TOKEN
-    # Re-import policies module so it picks up the env var.
-    import importlib
-    import app.api.routes.policies as policies_mod
-    importlib.reload(policies_mod)
+    # The token is read from Settings per request; drop the cached instance so it
+    # is rebuilt with the env var set.
+    get_settings.cache_clear()
     yield
     os.environ.pop("BACKEND_INGEST_TOKEN", None)
+    get_settings.cache_clear()
 
 
 @pytest.fixture(scope="module")

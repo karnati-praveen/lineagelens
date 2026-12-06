@@ -134,6 +134,8 @@ class Settings(BaseSettings):
     smtp_from: str | None = Field(default=None, alias="SMTP_FROM")
 
     proxy_static_token: str = Field(default="", alias="PROXY_STATIC_TOKEN")
+    # Shared secret the proxy sends as X-Backend-Token to GET /policies/routing/internal.
+    backend_ingest_token: str = Field(default="", alias="BACKEND_INGEST_TOKEN")
     proxy_static_workspace: str = Field(default="", alias="PROXY_STATIC_WORKSPACE")
 
     # Field-level encryption key for sensitive DB columns (GitHub tokens, webhook secrets).
