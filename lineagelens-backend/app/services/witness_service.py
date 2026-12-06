@@ -73,10 +73,14 @@ def compute_periodic_root(record_hashes: list[str]) -> str:
     """Simple binary Merkle root over a list of chain-head hashes (stdlib only).
 
     Order matters and must be stable across calls for the same input set —
-    callers pass already-sorted hashes.
+    callers pass already-sorted hashes. An odd node is paired with itself, so
+    [a, b, c] and [a, b, c, c] would share a root; duplicate leaves are
+    therefore refused (chain hashes are always distinct).
     """
     if not record_hashes:
         return hashlib.sha256(b"").hexdigest()
+    if len(set(record_hashes)) != len(record_hashes):
+        raise ValueError("duplicate leaves make the Merkle root ambiguous")
 
     level = [bytes.fromhex(h) for h in record_hashes]
     while len(level) > 1:
@@ -96,10 +100,10 @@ def _now_iso() -> str:
 # ── Backend 1: RFC 3161 Time-Stamp Authority (real, credential-free) ────────
 #
 # Hand-rolled minimal DER/ASN.1 encoding for a TimeStampReq — small enough to
-# implement correctly without a third-party ASN.1 dependency. We do not parse
-# the TimeStampResp's DER structure; a 200 response with a non-empty body is
-# treated as a successful timestamp token, stored as the external_ref
-# (base64) for later independent verification against the TSA's certificate.
+# implement correctly without a third-party ASN.1 dependency. Of the
+# TimeStampResp we parse only the PKIStatus INTEGER (granted or not); the
+# response is stored verbatim (base64) as the external_ref for later
+# independent verification against the TSA's certificate.
 
 def _der_length(n: int) -> bytes:
     if n < 0x80:
@@ -164,6 +168,72 @@ def build_timestamp_request(root_hash_hex: str) -> bytes:
     )
 
 
+def _der_read(buf: bytes, pos: int) -> tuple[int, int, int] | None:
+    """Parse one DER TLV header at ``pos``. Returns (tag, content_start, content_end)
+    or None if it is malformed / runs past the buffer."""
+    if pos + 2 > len(buf):
+        return None
+    tag, first = buf[pos], buf[pos + 1]
+    if first < 0x80:
+        length, start = first, pos + 2
+    else:
+        n = first & 0x7F
+        if n == 0 or n > 4 or pos + 2 + n > len(buf):
+            return None
+        length, start = int.from_bytes(buf[pos + 2 : pos + 2 + n], "big"), pos + 2 + n
+    end = start + length
+    if end > len(buf):
+        return None
+    return tag, start, end
+
+
+def parse_timestamp_response_status(resp: bytes) -> int | None:
+    """Return the RFC 3161 PKIStatus INTEGER of a TimeStampResp, or None if the
+    bytes are not a well-formed ``SEQUENCE { SEQUENCE { INTEGER, ... }, ... }``.
+
+    0 = granted, 1 = grantedWithMods; 2..5 are rejection / waiting / revocation.
+    A TSA answers HTTP 200 even when it refuses, so a non-empty body alone says
+    nothing about whether a timestamp was issued."""
+    outer = _der_read(resp, 0)
+    if outer is None or outer[0] != 0x30:
+        return None
+    info = _der_read(resp, outer[1])
+    if info is None or info[0] != 0x30 or info[2] > outer[2]:
+        return None
+    status = _der_read(resp, info[1])
+    if status is None or status[0] != 0x02 or status[2] > info[2] or status[2] == status[1]:
+        return None
+    return int.from_bytes(resp[status[1] : status[2]], "big", signed=True)
+
+
+class TimestampRefused(RuntimeError):
+    """The TSA answered but did not grant a timestamp."""
+
+
+def submit_timestamp_request(tsa_url: str, root_hash_hex: str, *, timeout: float = 10) -> bytes:
+    """POST an RFC 3161 TimeStampReq for ``root_hash_hex`` (a SHA-256 digest) and
+    return the raw TimeStampResp. Blocking — call via ``asyncio.to_thread``.
+
+    Raises ``TimestampRefused`` unless the TSA's PKIStatus is granted (0/1). The
+    TSA's CMS signature and messageImprint are NOT validated here: the response
+    is stored verbatim for independent verification (``openssl ts -verify``)."""
+    body = build_timestamp_request(root_hash_hex)
+    req = url_request.Request(
+        tsa_url,
+        data=body,
+        method="POST",
+        headers={"Content-Type": "application/timestamp-query"},
+    )
+    with url_request.urlopen(req, timeout=timeout) as resp:
+        token = resp.read()
+    if not token:
+        raise TimestampRefused("empty TSA response")
+    status = parse_timestamp_response_status(token)
+    if status not in (0, 1):
+        raise TimestampRefused(f"TSA did not grant a timestamp (PKIStatus={status!r})")
+    return token
+
+
 class RFC3161TSABackend:
     name = "rfc3161_tsa"
 
@@ -181,22 +251,14 @@ class RFC3161TSABackend:
 
     def _publish_sync(self, root_hash: str, tsa_url: str) -> WitnessReceipt:
         try:
-            body = build_timestamp_request(root_hash)
-            req = url_request.Request(
-                tsa_url,
-                data=body,
-                method="POST",
-                headers={"Content-Type": "application/timestamp-query"},
-            )
-            with url_request.urlopen(req, timeout=10) as resp:
-                token = resp.read()
-            if not token:
-                return WitnessReceipt(self.name, STATUS_FAILED, timestamp=_now_iso(), details="empty TSA response")
+            token = submit_timestamp_request(tsa_url, root_hash)
             import base64
 
             return WitnessReceipt(
                 self.name, STATUS_WITNESSED, external_ref=base64.b64encode(token).decode(), timestamp=_now_iso()
             )
+        except TimestampRefused as exc:
+            return WitnessReceipt(self.name, STATUS_FAILED, timestamp=_now_iso(), details=str(exc))
         except (url_error.URLError, TimeoutError, OSError) as exc:
             return WitnessReceipt(self.name, STATUS_FAILED, timestamp=_now_iso(), details=str(exc))
         except Exception as exc:  # never let a witness failure propagate

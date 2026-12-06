@@ -21,19 +21,23 @@ the real tamper signal.
 """
 
 import json
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, Callable, Sequence
 
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.attestation import (
+    KeyRecord,
+    load_registry_from_db,
     SignedAttestation,
     build_attestation,
     sign_attestation,
-    verify_attestation,
+    verify_attestation_detailed,
 )
 from app.db.models import ProvenanceRecord, RecordLifecycleEvent, RecordEncryptionKey
 from app.services.integrity_service import (
+    ChainRow,
     compute_content_sha256,
     compute_prompt_sha256,
 )
@@ -180,18 +184,30 @@ async def get_latest_event(
     return result.scalar_one_or_none()
 
 
-def verify_event_signature(event: RecordLifecycleEvent) -> bool:
-    """Verify the Ed25519 signature on a lifecycle event. Never raises."""
+def verify_event_signature(
+    event: RecordLifecycleEvent,
+    *,
+    registry: dict[str, KeyRecord] | None = None,
+) -> bool:
+    """Verify the Ed25519 signature on a lifecycle event. Never raises.
+
+    Pass ``registry`` (``await load_registry_from_db(session)``) so a key revoked
+    in the DB registry is honoured; without it only the env registry applies.
+    The key's trust is evaluated at the statement's own ``issued_at``.
+    """
     try:
         statement = json.loads(event.statement_json)
     except (TypeError, ValueError):
         return False
-    return verify_attestation(
-        SignedAttestation(
-            statement=statement,
-            signature=event.signature,
-            public_key_id=event.public_key_id,
-        )
+    return bool(
+        verify_attestation_detailed(
+            SignedAttestation(
+                statement=statement,
+                signature=event.signature,
+                public_key_id=event.public_key_id,
+            ),
+            registry_override=registry,
+        )["valid"]
     )
 
 
@@ -219,14 +235,109 @@ async def list_events_for_workspace(
 
 
 def commitment_matches_record(event: RecordLifecycleEvent, record: ProvenanceRecord) -> bool:
-    """Confirm the event's committed digests match the record's stored commitments.
+    """Confirm the event's committed digests equal the record's stored commitments.
 
     Guards against a DBA swapping the commitment columns after the fact: the
-    signed event froze the digests, so they must still agree.
+    signed event froze the digests, so they must still agree. Equality is
+    strict — a record whose commitment was nulled no longer "matches" (the old
+    check skipped the comparison whenever the record column was NULL, which let
+    a forged tombstone through).
     """
     commitment = event.content_commitment or {}
-    if record.prompt_sha256 is not None and commitment.get("prompt_sha256") != record.prompt_sha256:
+    return (
+        commitment.get("prompt_sha256") == record.prompt_sha256
+        and commitment.get("content_sha256") == record.content_sha256
+    )
+
+
+def event_binds_record(event: RecordLifecycleEvent, record: ProvenanceRecord, expected_type: str) -> bool:
+    """True iff the event's *signed statement* is about exactly this record.
+
+    The row columns of an event (``record_uuid``, ``content_commitment``,
+    ``prev_hash``) are NOT covered by the signature; only ``statement_json`` is.
+    Without this check a genuine event can be cloned and relabelled for any other
+    record (a forged tombstone needs no signing key). Everything is therefore
+    compared against the signed statement:
+
+      subject.id == record uuid, workspace, prev_hash == record.record_hash,
+      claims.event_type == expected, claims.commitment == the event's commitment
+      column == the record's stored commitments.
+    """
+    try:
+        statement = json.loads(event.statement_json)
+        subject = statement.get("subject") or {}
+        claims = statement.get("claims") or {}
+        signed_commitment = claims.get("commitment") or {}
+        column_commitment = event.content_commitment or {}
+        return (
+            subject.get("id") == str(record.uuid)
+            and event.record_uuid == str(record.uuid)
+            and statement.get("workspace_id") == record.workspace_id
+            and event.workspace_id == record.workspace_id
+            and statement.get("prev_hash") == (record.record_hash or "")
+            and claims.get("event_type") == expected_type
+            and event.event_type == expected_type
+            and signed_commitment.get("prompt_sha256") == column_commitment.get("prompt_sha256")
+            and signed_commitment.get("content_sha256") == column_commitment.get("content_sha256")
+            and signed_commitment.get("prompt_sha256") == record.prompt_sha256
+            and signed_commitment.get("content_sha256") == record.content_sha256
+        )
+    except (AttributeError, TypeError, ValueError):
         return False
-    if record.content_sha256 is not None and commitment.get("content_sha256") != record.content_sha256:
-        return False
-    return True
+
+
+_EVENT_CHUNK = 500
+
+
+async def latest_events_for_records(
+    session: AsyncSession, workspace_id: str, record_uuids: Sequence[str]
+) -> dict[str, RecordLifecycleEvent]:
+    """Latest lifecycle event per record uuid via chunked IN-queries — one query
+    per 500 records instead of one per record."""
+    latest: dict[str, RecordLifecycleEvent] = {}
+    uuids = list(record_uuids)
+    for i in range(0, len(uuids), _EVENT_CHUNK):
+        result = await session.execute(
+            select(RecordLifecycleEvent)
+            .where(
+                RecordLifecycleEvent.workspace_id == workspace_id,
+                RecordLifecycleEvent.record_uuid.in_(uuids[i : i + _EVENT_CHUNK]),
+            )
+            .order_by(RecordLifecycleEvent.id.asc())
+        )
+        for event in result.scalars().all():
+            latest[event.record_uuid] = event  # ascending id: last write == latest
+    return latest
+
+
+async def build_lifecycle_validator(
+    session: AsyncSession,
+    workspace_id: str,
+    rows: Sequence[ChainRow],
+) -> Callable[[ChainRow], bool]:
+    """Return ``lifecycle_valid(row)`` for ``integrity_service.verify_chain_rows``.
+
+    A scrubbed row is valid iff its latest event has a genuine Ed25519 signature
+    (judged against the DB-backed key registry, so a revoked key is honoured)
+    AND the signed statement binds exactly this record (``event_binds_record``).
+    """
+    scrubbed = [r.uuid for r in rows if r.lifecycle_state in ("redacted", "deleted")]
+    if not scrubbed:
+        return lambda _row: False
+    events = await latest_events_for_records(session, workspace_id, scrubbed)
+    registry = await load_registry_from_db(session)
+
+    def _valid(row: ChainRow) -> bool:
+        event = events.get(row.uuid)
+        if event is None or not verify_event_signature(event, registry=registry):
+            return False
+        view = SimpleNamespace(
+            uuid=row.uuid,
+            workspace_id=row.workspace_id,
+            record_hash=row.record_hash,
+            prompt_sha256=row.prompt_sha256,
+            content_sha256=row.content_sha256,
+        )
+        return event_binds_record(event, view, "deletion" if row.lifecycle_state == "deleted" else "redaction")
+
+    return _valid

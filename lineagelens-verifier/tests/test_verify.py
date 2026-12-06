@@ -104,7 +104,7 @@ def test_valid_capsule_verifies(tmp_path):
     zip_bytes = _build_zip(doc, priv)
     path = _write_temp_zip(tmp_path, zip_bytes)
 
-    result = verify_capsule(path)
+    result = verify_capsule(path, trusted_keys={_KEY_ID: pub_hex})
     assert result.status == STATUS_VALID
     assert result.manifest_ok is True
     assert result.signature_ok is True
@@ -120,7 +120,7 @@ def test_tampered_capsule_content_detected(tmp_path):
     zip_bytes = _build_zip(doc, priv, mangle_manifest=True)
     path = _write_temp_zip(tmp_path, zip_bytes)
 
-    result = verify_capsule(path)
+    result = verify_capsule(path, trusted_keys={_KEY_ID: pub_hex})
     assert result.status == STATUS_TAMPERED
     assert result.manifest_ok is False
 
@@ -133,7 +133,7 @@ def test_wrong_signature_detected(tmp_path):
     zip_bytes = _build_zip(doc, priv, mangle_signature=True)
     path = _write_temp_zip(tmp_path, zip_bytes)
 
-    result = verify_capsule(path)
+    result = verify_capsule(path, trusted_keys={_KEY_ID: pub_hex})
     assert result.status == STATUS_TAMPERED
     assert result.signature_ok is False
 
@@ -149,7 +149,7 @@ def test_compromised_key_at_generation_time(tmp_path):
     zip_bytes = _build_zip(doc, priv)
     path = _write_temp_zip(tmp_path, zip_bytes)
 
-    result = verify_capsule(path)
+    result = verify_capsule(path, trusted_keys={_KEY_ID: pub_hex})
     assert result.status == STATUS_EXPIRED_OR_COMPROMISED_KEY
     assert result.key_trust_ok is False
 
@@ -163,7 +163,7 @@ def test_unsupported_schema_version(tmp_path):
     zip_bytes = _build_zip(doc, priv)
     path = _write_temp_zip(tmp_path, zip_bytes)
 
-    result = verify_capsule(path)
+    result = verify_capsule(path, trusted_keys={_KEY_ID: pub_hex})
     assert result.status == STATUS_UNSUPPORTED_SCHEMA
 
 
@@ -185,30 +185,16 @@ def test_corrupt_file_is_unverifiable(tmp_path):
 
 
 def test_valid_chain_with_redaction_reports_valid_with_redactions(tmp_path):
+    # NOTE: previously this fixture carried `"signatureValid": True` with a
+    # junk signature and passed — i.e. the verifier believed the capsule's own
+    # boolean. The event is now genuinely Ed25519-signed (see test_trust_core.py
+    # for the negative cases).
+    from conftest_helpers import make_record, make_signed_event
+
     priv, pub_hex = _keypair()
-    record = {
-        "uuid": "r1",
-        "workspaceId": "ws-test",
-        "filePath": "f.py",
-        "insertedCode": "",
-        "modelName": "gpt-4o",
-        "promptSha256": "committed-prompt-digest",
-        "contentSha256": "committed-content-digest",
-        "timestampIso": "2026-06-26T00:00:00+00:00",
-        "prevHash": None,
-        "recordHash": "some-frozen-hash-from-before-redaction",
-        "lifecycleState": "redacted",
-    }
-    lifecycle_event = {
-        "recordUuid": "r1",
-        "eventType": "redaction",
-        "signature": "irrelevant-for-this-check",
-        "signatureValid": True,
-        "contentCommitment": {
-            "prompt_sha256": "committed-prompt-digest",
-            "content_sha256": "committed-content-digest",
-        },
-    }
+    record = make_record("r1", None, "")
+    record["lifecycleState"] = "redacted"
+    lifecycle_event = make_signed_event(priv, _KEY_ID, record, "redaction")
     doc = _base_capsule(
         recordChain=[record],
         lifecycleEvents=[lifecycle_event],
@@ -217,8 +203,8 @@ def test_valid_chain_with_redaction_reports_valid_with_redactions(tmp_path):
     zip_bytes = _build_zip(doc, priv)
     path = _write_temp_zip(tmp_path, zip_bytes)
 
-    result = verify_capsule(path)
-    assert result.status == STATUS_VALID_WITH_REDACTIONS
+    result = verify_capsule(path, trusted_keys={_KEY_ID: pub_hex})
+    assert result.status == STATUS_VALID_WITH_REDACTIONS, result.details
     assert result.chain_ok is True
 
 
@@ -245,6 +231,6 @@ def test_redacted_record_without_valid_event_is_tampered(tmp_path):
     zip_bytes = _build_zip(doc, priv)
     path = _write_temp_zip(tmp_path, zip_bytes)
 
-    result = verify_capsule(path)
+    result = verify_capsule(path, trusted_keys={_KEY_ID: pub_hex})
     assert result.status == STATUS_TAMPERED
     assert result.chain_ok is False

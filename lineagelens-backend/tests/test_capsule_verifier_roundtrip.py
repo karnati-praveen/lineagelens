@@ -27,6 +27,15 @@ from app.services.record_lifecycle_service import apply_lifecycle_event
 from app.services.integrity_service import compute_content_sha256, compute_prompt_sha256, compute_record_hash
 
 
+def _anchor() -> dict[str, str]:
+    """The out-of-band trust anchor: in production the vendor's release key
+    registry; here the backend's own public key, obtained independently of the
+    capsule under test."""
+    from app.core.attestation import get_current_public_key_id, get_public_key_hex
+
+    return {get_current_public_key_id(): get_public_key_hex()}
+
+
 def _seed_and_build(db_query, workspace_id: str, *, redact: bool = False):
     async def _run(session):
         rid = _uuid.uuid4()
@@ -82,7 +91,7 @@ def test_backend_built_capsule_verifies_standalone(db_query):
         path = fh.name
 
     try:
-        result = verify_capsule(path)
+        result = verify_capsule(path, trusted_keys=_anchor())
         assert result.status == STATUS_VALID, result.details
         assert result.manifest_ok is True
         assert result.signature_ok is True
@@ -103,7 +112,7 @@ def test_backend_built_capsule_with_redaction_verifies_standalone(db_query):
         path = fh.name
 
     try:
-        result = verify_capsule(path)
+        result = verify_capsule(path, trusted_keys=_anchor())
         assert result.status == STATUS_VALID_WITH_REDACTIONS, result.details
         assert result.chain_ok is True
     finally:
