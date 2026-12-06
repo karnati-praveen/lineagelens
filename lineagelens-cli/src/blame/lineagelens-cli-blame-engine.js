@@ -131,15 +131,21 @@ function fromSearchResult(item) {
 function fromAgentTraceDoc(doc) {
   const out = [];
   const meta = doc.metadata || {};
+  const fullCode = meta['lineagelens.insertedCode'];
   const preview = meta['lineagelens.insertedCodePreview'];
-  if (typeof preview !== 'string' || !preview) return out;
 
-  // Preview encodes newlines as '↵' and is truncated at 120 chars. If it hit
-  // the cap, the final segment may be a partial line — drop it.
-  let lines = preview.split('↵');
-  const truncated = preview.length >= 120;
-  if (truncated && lines.length > 1) lines = lines.slice(0, -1);
-  const insertedCode = lines.join('\n');
+  let insertedCode = '';
+  let truncated = false;
+  if (typeof fullCode === 'string' && fullCode.trim()) {
+    insertedCode = fullCode;
+  } else if (typeof preview === 'string' && preview) {
+    // Preview encodes newlines as '↵' and is truncated at 120 chars. If it hit
+    // the cap, the final segment may be a partial line — drop it.
+    let lines = preview.split('↵');
+    truncated = preview.length >= 120;
+    if (truncated && lines.length > 1) lines = lines.slice(0, -1);
+    insertedCode = lines.join('\n');
+  }
   if (!insertedCode.trim()) return out;
 
   const conf = meta['lineagelens.confidence'];
@@ -156,6 +162,8 @@ function fromAgentTraceDoc(doc) {
       confidence: conf && typeof conf.score === 'number' ? conf.score : null,
       source: contributor.type || 'unknown',
       contentTruncated: truncated,
+      promptSummary: meta['lineagelens.promptSummary'] || null,
+      reviewed: typeof meta['lineagelens.reviewed'] === 'boolean' ? meta['lineagelens.reviewed'] : null,
     });
   }
   return out;

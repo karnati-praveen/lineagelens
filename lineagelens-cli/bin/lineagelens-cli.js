@@ -14,7 +14,11 @@ const { rollback } = require('../src/commands/lineagelens-cli-rollback');
 const { configCmd } = require('../src/commands/lineagelens-cli-config-cmd');
 const { blame } = require('../src/commands/lineagelens-cli-blame');
 const { report } = require('../src/commands/lineagelens-cli-report');
-const { setJsonMode, isJsonMode } = require('../src/utils/lineagelens-cli-output');
+const { initCmd } = require('../src/commands/lineagelens-cli-init');
+const { hookCmd } = require('../src/commands/lineagelens-cli-hook');
+const { prReviewCmd } = require('../src/commands/lineagelens-cli-pr-review');
+const { findGitContext, markCommitReviewed } = require('../src/git/lineagelens-cli-git-notes');
+const { setJsonMode, isJsonMode, out, err } = require('../src/utils/lineagelens-cli-output');
 const { getActiveMode } = require('../src/utils/lineagelens-cli-config');
 const pkg = require('../package.json');
 
@@ -193,6 +197,68 @@ program
   .option('--no-color', 'Disable ANSI colors')
   .action(async (dir, opts) => {
     await report(dir, opts);
+  });
+
+program
+  .command('init')
+  .description('Detect AI agents, wire hooks into git notes, and add the PR review GitHub Action')
+  .option('--global', 'Install agent hooks into your home directory (~/.claude, ~/.codex, ~/.gemini)', false)
+  .option('--agents <list>', 'Comma-separated agents to configure: claude,codex,gemini')
+  .option('--no-action', 'Skip creating .github/workflows/lineagelens-pr-review.yml')
+  .option('--no-git', 'Skip installing git post-commit hook and notes fetch config')
+  .option('--dry-run', 'Show what would be configured without writing files', false)
+  .action(async (opts) => {
+    await initCmd(opts);
+  });
+
+program
+  .command('hook')
+  .description('Record AI edits from Claude Code, Codex CLI, or Gemini CLI hooks into git notes')
+  .option('--agent <name>', 'Agent hint: auto | claude | codex | gemini', 'auto')
+  .option('--post-commit', 'Flush pending AI traces onto the new commit via git notes', false)
+  .option('--commit <sha>', 'Attach directly to a specific git commit SHA')
+  .option('--file <path>', 'Record a file manually without stdin JSON')
+  .option('--prompt <text>', 'Prompt text for manual hook capture')
+  .option('--model <name>', 'Model name for manual hook capture')
+  .option('--payload <json>', 'Explicit JSON hook payload instead of stdin')
+  .option('--strict', 'Exit non-zero on invalid JSON payload', false)
+  .action(async (opts) => {
+    await hookCmd(opts);
+  });
+
+program
+  .command('pr-review')
+  .description('Report AI-generated and unreviewed AI lines in a PR from git notes')
+  .option('--base <ref>', 'Base git ref or commit SHA', 'origin/main')
+  .option('--head <ref>', 'Head git ref or commit SHA', 'HEAD')
+  .option('--pr <number>', 'GitHub Pull Request number')
+  .option('--repo <owner/repo>', 'GitHub repository (default: GITHUB_REPOSITORY)')
+  .option('--input <jsonl>', 'Optional Agent Trace JSONL file instead of git notes')
+  .option('--comment', 'Post or update the PR review comment via GITHUB_TOKEN', false)
+  .option('--reviewed', 'Treat all AI lines in this PR as human-reviewed', false)
+  .option('--fail-on-unreviewed', 'Exit with code 1 if any AI lines are unreviewed', false)
+  .option('--fail-on-high-risk', 'Exit with code 1 if unreviewed AI lines trigger high-risk rules', false)
+  .action(async (opts) => {
+    await prReviewCmd(opts);
+  });
+
+program
+  .command('mark-reviewed [commit]')
+  .description('Mark AI Agent Trace notes on a commit (default HEAD) as human-reviewed')
+  .option('--reviewer <name>', 'Reviewer identity', process.env.USER || process.env.USERNAME || 'human')
+  .action((commit, opts) => {
+    const ctx = findGitContext(process.cwd());
+    if (!ctx) {
+      err('Not inside a git repository.');
+      process.exit(1);
+    }
+    const sha = commit || 'HEAD';
+    const count = markCommitReviewed(ctx.repoRoot, sha, opts.reviewer);
+    if (isJsonMode()) {
+      out({ ok: true, commit: sha, updatedNotes: count, reviewer: opts.reviewer });
+    } else {
+      out(`Marked ${count} Agent Trace note(s) on ${sha} as reviewed by ${opts.reviewer}.`);
+    }
   });
 
 program

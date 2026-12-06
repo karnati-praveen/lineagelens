@@ -1,0 +1,46 @@
+name: LineageLens AI Provenance PR Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  lineagelens-pr-review:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch Agent Trace git notes (best effort)
+        run: |
+          git fetch origin refs/notes/agent-trace:refs/notes/agent-trace || true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Analyze AI-generated and unreviewed lines
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          HEAD_SHA="${{ github.event.pull_request.head.sha }}"
+          PR_NUM="${{ github.event.pull_request.number }}"
+          if command -v lineagelens >/dev/null 2>&1; then
+            lineagelens pr-review --base "$BASE_SHA" --head "$HEAD_SHA" --pr "$PR_NUM" --comment
+          elif [ -f "./lineagelens-cli/bin/lineagelens-cli.js" ]; then
+            node ./lineagelens-cli/bin/lineagelens-cli.js pr-review --base "$BASE_SHA" --head "$HEAD_SHA" --pr "$PR_NUM" --comment
+          else
+            npx --yes lineagelens-cli pr-review --base "$BASE_SHA" --head "$HEAD_SHA" --pr "$PR_NUM" --comment
+          fi
