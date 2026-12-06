@@ -1,14 +1,11 @@
 'use strict';
-
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fc = require('fast-check');
-
 const { redactSecrets, containsSecret, evaluateLocalRisk } = require('../src/utils/lineagelens-cli-redact');
 const { buildAgentTraceDocument, parseApplyPatch } = require('../src/hooks/lineagelens-cli-hook-parsers');
 const { parseJsonlDocs, parseUnifiedZeroDiff } = require('../src/git/lineagelens-cli-git-notes');
 const { formatLineRanges, analyzePrProvenance } = require('../src/commands/lineagelens-cli-pr-review');
-
 test('property: redactSecrets removes generated API key formats so containsSecret is false', () => {
   const tokenArb = fc.oneof(
     fc.stringMatching(/^[A-Za-z0-9]{16,32}$/).map((s) => `sk-${s}`),
@@ -31,7 +28,6 @@ test('property: redactSecrets removes generated API key formats so containsSecre
     { numRuns: 100 },
   );
 });
-
 test('property: formatLineRanges always preserves exact line count and strictly increasing ranges', () => {
   fc.assert(
     fc.property(
@@ -40,22 +36,13 @@ test('property: formatLineRanges always preserves exact line count and strictly 
         const formatted = formatLineRanges(nums);
         let expandedCount = 0;
         let lastEnd = 0;
-        for (const part of formatted.split(', ')) {
-          const [aStr, bStr] = part.split('-');
-          const a = Number(aStr);
-          const b = bStr ? Number(bStr) : a;
-          assert.ok(a <= b);
-          assert.ok(a > lastEnd);
-          lastEnd = b;
-          expandedCount += b - a + 1;
-        }
+        for (const part of formatted.split(', ')) {const [aStr, bStr] = part.split('-'); const a = Number(aStr); const b = bStr ? Number(bStr) : a; assert.ok(a <= b); assert.ok(a > lastEnd); lastEnd = b; expandedCount += b - a + 1;}
         assert.equal(expandedCount, nums.length);
       },
     ),
     { numRuns: 150 },
   );
 });
-
 test('property: parseJsonlDocs never throws and roundtrips buildAgentTraceDocument', () => {
   fc.assert(
     fc.property(
@@ -63,13 +50,7 @@ test('property: parseJsonlDocs never throws and roundtrips buildAgentTraceDocume
       fc.stringMatching(/^[a-zA-Z0-9_ =()'\n;]{10,120}$/),
       fc.stringMatching(/^[a-zA-Z0-9 -]{3,30}$/),
       (filePath, code, model) => {
-        const doc = buildAgentTraceDocument({
-          filePath,
-          insertedCode: code,
-          model,
-          toolName: 'claude-code',
-          prompt: 'implement helper function',
-        });
+        const doc = buildAgentTraceDocument({filePath, insertedCode: code, model, toolName: 'claude-code', prompt: 'implement helper function',});
         const parsed = parseJsonlDocs(JSON.stringify(doc) + '\nnot-json\n');
         assert.equal(parsed.length, 1);
         assert.equal(parsed[0].id, doc.id);
@@ -80,7 +61,6 @@ test('property: parseJsonlDocs never throws and roundtrips buildAgentTraceDocume
     { numRuns: 100 },
   );
 });
-
 test('property: unreviewed AI lines never exceed total AI lines, and total AI lines never exceed added lines', () => {
   fc.assert(
     fc.property(
@@ -88,19 +68,10 @@ test('property: unreviewed AI lines never exceed total AI lines, and total AI li
       fc.boolean(),
       (lines, reviewed) => {
         const addedLines = new Map(lines.map((l, idx) => [idx + 1, l]));
-        const doc = buildAgentTraceDocument({
-          filePath: 'src/mod.js',
-          insertedCode: lines.join('\n'),
-          model: 'gemini-4-hydrogen',
-          toolName: 'gemini-cli',
-        });
+        const doc = buildAgentTraceDocument({filePath: 'src/mod.js', insertedCode: lines.join('\n'), model: 'gemini-4-hydrogen', toolName: 'gemini-cli',});
         doc.files[0].conversations[0].ranges[0] = { start_line: 1, end_line: lines.length };
         if (reviewed) doc.metadata['lineagelens.reviewed'] = true;
-
-        const summary = analyzePrProvenance({
-          diffFiles: [{ filePath: 'src/mod.js', addedLines }],
-          docs: [doc],
-        });
+        const summary = analyzePrProvenance({diffFiles: [{ filePath: 'src/mod.js', addedLines }], docs: [doc],});
         assert.ok(summary.totalAiLines <= summary.totalAddedLines);
         assert.ok(summary.totalUnreviewedAiLines <= summary.totalAiLines);
         if (reviewed) assert.equal(summary.totalUnreviewedAiLines, 0);
@@ -109,7 +80,6 @@ test('property: unreviewed AI lines never exceed total AI lines, and total AI li
     { numRuns: 100 },
   );
 });
-
 test('property: parseUnifiedZeroDiff tracks exact added line numbers', () => {
   fc.assert(
     fc.property(
@@ -126,15 +96,12 @@ test('property: parseUnifiedZeroDiff tracks exact added line numbers', () => {
         const files = parseUnifiedZeroDiff(diff);
         assert.equal(files.length, 1);
         assert.equal(files[0].addedLines.size, added.length);
-        for (let i = 0; i < added.length; i++) {
-          assert.equal(files[0].addedLines.get(startLine + i), added[i]);
-        }
+        for (let i = 0; i < added.length; i++) {assert.equal(files[0].addedLines.get(startLine + i), added[i]);}
       },
     ),
     { numRuns: 100 },
   );
 });
-
 test('property: parseApplyPatch extracts every added line per file', () => {
   fc.assert(
     fc.property(
@@ -156,9 +123,4 @@ test('property: parseApplyPatch extracts every added line per file', () => {
     { numRuns: 100 },
   );
 });
-
-test('evaluateLocalRisk returns deterministic sorted severity order', () => {
-  const hits = evaluateLocalRisk('src/auth/login.js', 'eval(x); execSync("y"); SELECT * FROM users;');
-  assert.ok(hits.length >= 3);
-  assert.equal(hits[0].severity, 'high');
-});
+test('evaluateLocalRisk returns deterministic sorted severity order', () => {const hits = evaluateLocalRisk('src/auth/login.js', 'eval(x); execSync("y"); SELECT * FROM users;'); assert.ok(hits.length >= 3); assert.equal(hits[0].severity, 'high');});

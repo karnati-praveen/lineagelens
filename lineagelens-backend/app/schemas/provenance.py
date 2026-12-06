@@ -1,11 +1,7 @@
 from __future__ import annotations
-
 import base64
 from datetime import datetime
-
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-
-
 class SearchRequest(BaseModel):
     query: str | None = None
     keywords: str | None = None
@@ -19,8 +15,6 @@ class SearchRequest(BaseModel):
     top_k: int | None = Field(default=None, alias="topK")
     offset: int = Field(default=0, ge=0)
     cursor: str | None = None
-
-    # Advanced filters
     risk_level: str | None = Field(default=None, alias="riskLevel")
     risk_min: int | None = Field(default=None, alias="riskMin", ge=0, le=100)
     risk_max: int | None = Field(default=None, alias="riskMax", ge=0, le=100)
@@ -34,24 +28,19 @@ class SearchRequest(BaseModel):
     tags: list[str] | None = None
     review_status: str | None = Field(default=None, alias="reviewStatus")
     category: str | None = None
-
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-
     @field_validator("query", "keywords", mode="before")
     @classmethod
     def validate_query_length(cls, value: object) -> object:
         if isinstance(value, str) and len(value) > 500:
             raise ValueError("Search query must not exceed 500 characters.")
         return value
-
     @field_validator("limit", "top_k", mode="before")
     @classmethod
     def validate_limit(cls, value: object) -> object:
         if isinstance(value, int) and value > 200:
             raise ValueError("Result limit must not exceed 200.")
         return value
-
-
 class SearchResultItem(BaseModel):
     uuid: str
     score: float | None
@@ -60,16 +49,11 @@ class SearchResultItem(BaseModel):
     file_path: str | None = Field(default=None, alias="filePath")
     snippet: str
     record: dict | None = None
-
     model_config = ConfigDict(populate_by_name=True, by_alias=True)
-
-
 def encode_cursor(timestamp_iso: str, record_uuid: str) -> str:
     """Encode a stable pagination cursor from a record's timestamp and UUID."""
     raw = f"{timestamp_iso}\n{record_uuid}".encode()
     return base64.urlsafe_b64encode(raw).decode()
-
-
 def decode_cursor(cursor: str) -> tuple[str, str] | None:
     """Decode a cursor back to (timestamp_iso, uuid). Returns None on invalid input."""
     try:
@@ -78,8 +62,6 @@ def decode_cursor(cursor: str) -> tuple[str, str] | None:
         return timestamp_iso, record_uuid
     except Exception:
         return None
-
-
 class SearchResponse(BaseModel):
     results: list[SearchResultItem]
     count: int
@@ -89,33 +71,22 @@ class SearchResponse(BaseModel):
     has_more: bool = Field(default=False, alias="hasMore")
     next_cursor: str | None = Field(default=None, alias="nextCursor")
     warnings: list[str] = Field(default_factory=list)
-
     model_config = ConfigDict(populate_by_name=True, by_alias=True)
-
-
 class ProvenanceResponse(BaseModel):
     uuid: str
     record: dict
-
-
 class IngestResponse(BaseModel):
     uuid: str
     workspace_id: str = Field(alias="workspaceId")
     stored: bool = True
     lineage_node_id: str | None = Field(default=None, alias="lineageNodeId")
     warnings: list[str] = Field(default_factory=list)
-
     model_config = ConfigDict(populate_by_name=True, by_alias=True)
-
-
 class ExplainRequest(BaseModel):
     uuid: str | None = None
     record: dict | None = None
     workspace_id: str | None = Field(default=None, alias="workspaceId")
-
     model_config = ConfigDict(populate_by_name=True, extra="allow")
-
-
 class ExplainResponse(BaseModel):
     explanation: str
     model: str

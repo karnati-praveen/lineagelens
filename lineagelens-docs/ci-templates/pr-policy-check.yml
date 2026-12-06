@@ -1,16 +1,3 @@
-# Required GitHub repository variables (Settings → Variables → Actions):
-#   LINEAGELENS_BACKEND_URL: URL of your LineageLens backend (e.g. https://lineagelens.yourcompany.com)
-#
-# Required GitHub repository secrets (Settings → Secrets → Actions):
-#   LINEAGELENS_API_KEY: A valid LineageLens API key (llk_...) or JWT access token
-#
-# Optional:
-#   LINEAGELENS_FAIL_ON_VIOLATION: Set to "true" to fail the PR check on high-risk violations
-#
-# The backend must be reachable from the GitHub Actions runner.
-# For self-hosted runners on the same network, use the internal URL.
-# For cloud deployments, expose the backend via HTTPS with authentication.
-
 name: LineageLens PR Policy Check
 
 on:
@@ -27,21 +14,14 @@ jobs:
     name: AI Provenance Policy Check
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
-      - name: Install dependencies
-        run: pip install requests
-
+      - run: pip install requests
       - name: Run LineageLens Policy Check
-        id: policy_check
         env:
           LINEAGELENS_BACKEND_URL: ${{ vars.LINEAGELENS_BACKEND_URL || 'http://localhost:8787' }}
           LINEAGELENS_API_KEY: ${{ secrets.LINEAGELENS_API_KEY }}
@@ -53,161 +33,49 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           python - << 'EOF'
-          import os
-          import subprocess
-          import sys
-          import requests
-
-          backend_url = os.environ.get("LINEAGELENS_BACKEND_URL", "http://localhost:8787").rstrip("/")
-          token = os.environ.get("LINEAGELENS_API_KEY", "")
-          github_token = os.environ.get("GITHUB_TOKEN", "")
-          pr_number = os.environ.get("PR_NUMBER", "")
-          repo = os.environ.get("REPO", "")
-          base_sha = os.environ.get("BASE_SHA", "")
-          head_sha = os.environ.get("HEAD_SHA", "")
-          fail_on_violation = os.environ.get("LINEAGELENS_FAIL_ON_VIOLATION", "false").lower() == "true"
-
-          headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"} if token else {}
-
-          # Get changed files in this PR
-          result = subprocess.run(
-              ["git", "diff", "--name-only", f"{base_sha}...{head_sha}"],
-              capture_output=True, text=True
-          )
-          changed_files = [f.strip() for f in result.stdout.splitlines() if f.strip()]
-          print(f"Changed files: {changed_files}")
-
-          violations = []
-          annotations = []
-          total_ai_lines = 0
-
-          for file_path in changed_files[:20]:  # limit to 20 files
-              if not any(file_path.endswith(ext) for ext in [".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java"]):
-                  continue
+          import os, subprocess, sys, requests
+          backend = os.environ.get("LINEAGELENS_BACKEND_URL", "http://localhost:8787").rstrip("/")
+          token, gh_token = os.environ.get("LINEAGELENS_API_KEY", ""), os.environ.get("GITHUB_TOKEN", "")
+          pr, repo, base, head = os.environ.get("PR_NUMBER", ""), os.environ.get("REPO", ""), os.environ.get("BASE_SHA", ""), os.environ.get("HEAD_SHA", "")
+          fail = os.environ.get("LINEAGELENS_FAIL_ON_VIOLATION", "false").lower() == "true"
+          hdrs = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"} if token else {}
+          files = [f.strip() for f in subprocess.run(["git", "diff", "--name-only", f"{base}...{head}"], capture_output=True, text=True).stdout.splitlines() if f.strip()]
+          violations, annotations, total_ai = [], [], 0
+          exts = (".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java")
+          for fp in files[:20]:
+              if not fp.endswith(exts): continue
               try:
-                  resp = requests.get(
-                      f"{backend_url}/diff/file/{file_path}",
-                      headers=headers,
-                      timeout=10,
-                  )
-                  if resp.status_code != 200:
-                      continue
-                  data = resp.json()
-                  records = data.get("records", [])
-                  if not records:
-                      continue
-
-                  for rec in records:
+                  r = requests.get(f"{backend}/diff/file/{fp}", headers=hdrs, timeout=10)
+                  if r.status_code != 200: continue
+                  for rec in r.json().get("records", []):
                       risk = rec.get("riskScore") or 0
-                      total_ai_lines += 1
+                      total_ai += 1
                       if risk >= 80:
-                          line_no = max(1, int(rec.get("cursorLine") or 1))
-                          violations.append({
-                              "file": file_path,
-                              "uuid": rec.get("uuid") or "",
-                              "risk": risk,
-                              "model": rec.get("modelName", "unknown"),
-                              "line": line_no,
-                          })
-                          annotations.append({
-                              "path": file_path,
-                              "start_line": line_no,
-                              "end_line": line_no,
-                              "annotation_level": "warning" if risk < 90 else "failure",
-                              "message": f"High-risk AI insertion (risk={risk}) from {rec.get('modelName', 'unknown')}. UUID: {rec.get('uuid', '')}",
-                              "title": "LineageLens: High-Risk AI Code",
-                          })
+                          ln = max(1, int(rec.get("cursorLine") or 1))
+                          violations.append({"file": fp, "uuid": rec.get("uuid") or "", "risk": risk, "model": rec.get("modelName", "unknown")})
+                          annotations.append({"path": fp, "start_line": ln, "end_line": ln, "annotation_level": "warning" if risk < 90 else "failure", "message": f"High-risk AI insertion (risk={risk}) from {rec.get('modelName', 'unknown')}. UUID: {rec.get('uuid', '')}", "title": "LineageLens: High-Risk AI Code"})
               except Exception as e:
-                  print(f"Warning: could not check {file_path}: {e}")
-
-          # Publish Check Run annotations (GitHub API accepts at most 50 per request)
-          if github_token and repo and head_sha:
-              gh_headers = {
-                  "Authorization": f"Bearer {github_token}",
-                  "Accept": "application/vnd.github+json",
-              }
-              conclusion = "failure" if (violations and fail_on_violation) else "success"
-              summary_text = (
-                  f"Files checked: {len(changed_files)} | AI insertions: {total_ai_lines} | "
-                  f"Policy violations: {len(violations)}"
-              )
+                  print(f"Warning checking {fp}: {e}")
+          if gh_token and repo and head:
+              gh = {"Authorization": f"Bearer {gh_token}", "Accept": "application/vnd.github+json"}
+              summary = f"Files: {len(files)} | AI insertions: {total_ai} | Violations: {len(violations)}"
               try:
-                  check_resp = requests.post(
-                      f"https://api.github.com/repos/{repo}/check-runs",
-                      headers=gh_headers,
-                      json={
-                          "name": "LineageLens Policy Check",
-                          "head_sha": head_sha,
-                          "status": "completed",
-                          "conclusion": conclusion,
-                          "output": {
-                              "title": f"LineageLens: {len(violations)} policy violation(s)",
-                              "summary": summary_text,
-                              "annotations": annotations[:50],
-                          },
-                      },
-                      timeout=15,
-                  )
-                  check_run_id = check_resp.json().get("id") if check_resp.ok else None
-                  for start in range(50, len(annotations), 50):
-                      if not check_run_id:
-                          break
-                      requests.patch(
-                          f"https://api.github.com/repos/{repo}/check-runs/{check_run_id}",
-                          headers=gh_headers,
-                          json={
-                              "output": {
-                                  "title": f"LineageLens: {len(violations)} policy violation(s)",
-                                  "summary": summary_text,
-                                  "annotations": annotations[start:start + 50],
-                              }
-                          },
-                          timeout=15,
-                      )
+                  cr = requests.post(f"https://api.github.com/repos/{repo}/check-runs", headers=gh, json={"name": "LineageLens Policy Check", "head_sha": head, "status": "completed", "conclusion": "failure" if (violations and fail) else "success", "output": {"title": f"LineageLens: {len(violations)} violation(s)", "summary": summary, "annotations": annotations[:50]}}, timeout=15)
+                  cid = cr.json().get("id") if cr.ok else None
+                  for i in range(50, len(annotations), 50):
+                      if cid: requests.patch(f"https://api.github.com/repos/{repo}/check-runs/{cid}", headers=gh, json={"output": {"title": f"LineageLens: {len(violations)} violation(s)", "summary": summary, "annotations": annotations[i:i + 50]}}, timeout=15)
               except Exception as e:
-                  print(f"Warning: could not publish check-run annotations: {e}")
-
-          # Post PR comment
-          if github_token and pr_number and repo:
-              gh_headers = {"Authorization": f"Bearer {github_token}", "Accept": "application/vnd.github+json"}
-              status_emoji = "🔴" if violations else "🟢"
-              comment_body = (
-                  f"## {status_emoji} LineageLens AI Provenance Report\n\n"
-                  f"**PR:** #{pr_number} | **Files checked:** {len(changed_files)} | "
-                  f"**AI insertions found:** {total_ai_lines} | **Policy violations:** {len(violations)}\n\n"
-              )
+                  print(f"Warning posting check-run: {e}")
+          if gh_token and pr and repo:
+              gh = {"Authorization": f"Bearer {gh_token}", "Accept": "application/vnd.github+json"}
+              body = f"## {'🔴' if violations else '🟢'} LineageLens AI Provenance Report\n\n**PR:** #{pr} | **Files:** {len(files)} | **AI insertions:** {total_ai} | **Violations:** {len(violations)}\n\n"
               if violations:
-                  comment_body += "### ⚠️ Policy Violations\n\n| File | Risk | Model | UUID |\n|---|---|---|---|\n"
-                  for v in violations[:10]:
-                      comment_body += f"| `{v['file']}` | {v['risk']} | {v['model']} | `{v['uuid'][:8]}...` |\n"
-                  comment_body += "\n> Records with risk ≥ 80 require review before merge.\n"
+                  body += "| File | Risk | Model | UUID |\n|---|---|---|---|\n" + "".join(f"| `{v['file']}` | {v['risk']} | {v['model']} | `{v['uuid'][:8]}...` |\n" for v in violations[:10])
               else:
-                  comment_body += "✅ No high-risk AI insertions detected in changed files.\n"
-
-              comment_body += "\n_Powered by [LineageLens](https://github.com/karnati-praveen/lineagelens) — AI code provenance._"
-
-              try:
-                  requests.post(
-                      f"https://api.github.com/repos/{repo}/issues/{pr_number}/comments",
-                      headers=gh_headers,
-                      json={"body": comment_body},
-                      timeout=15,
-                  )
-              except Exception as e:
-                  print(f"Warning: could not post PR comment: {e}")
-
-          for ann in annotations:
-              level = "error" if ann["annotation_level"] == "failure" else "warning"
-              print(f"::{level} file={ann['path']},line={ann['start_line']}::{ann['message']}")
-
-          if violations:
-              print(f"::warning::LineageLens found {len(violations)} high-risk AI insertion(s) in this PR.")
-              if fail_on_violation:
-                  sys.exit(1)
-          else:
-              print("LineageLens: No policy violations detected.")
+                  body += "No high-risk AI insertions detected.\n"
+              try: requests.post(f"https://api.github.com/repos/{repo}/issues/{pr}/comments", headers=gh, json={"body": body}, timeout=15)
+              except Exception as e: print(f"Warning posting PR comment: {e}")
+          for a in annotations:
+              print(f"::{'error' if a['annotation_level'] == 'failure' else 'warning'} file={a['path']},line={a['start_line']}::{a['message']}")
+          if violations and fail: sys.exit(1)
           EOF
-
-      - name: Policy check summary
-        if: always()
-        run: echo "LineageLens policy check complete."

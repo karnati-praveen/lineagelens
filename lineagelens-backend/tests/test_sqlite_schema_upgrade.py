@@ -1,13 +1,9 @@
 import asyncio
 import tempfile
 from pathlib import Path
-
 from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import create_async_engine
-
 from app.db.session import initialize_database
-
-
 LEGACY_PROVENANCE_SCHEMA_SQL = """
 CREATE TABLE provenance_records (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -37,43 +33,26 @@ CREATE TABLE provenance_records (
     updated_at TEXT NOT NULL
 )
 """
-
-
 async def _upgrade_legacy_sqlite_database(db_url: str) -> tuple[list[str], list[str]]:
     engine = create_async_engine(db_url)
     try:
         async with engine.begin() as connection:
             await connection.exec_driver_sql(LEGACY_PROVENANCE_SCHEMA_SQL)
-
         await initialize_database(engine)
-
         async with engine.begin() as connection:
-            columns = await connection.run_sync(
-                lambda sync_connection: [
-                    column["name"] for column in inspect(sync_connection).get_columns("provenance_records")
-                ]
-            )
-            indexes = await connection.run_sync(
-                lambda sync_connection: [
-                    index["name"] for index in inspect(sync_connection).get_indexes("provenance_records")
-                ]
-            )
-
+            columns = await connection.run_sync(lambda sync_connection: [column["name"] for column in inspect(sync_connection).get_columns("provenance_records")])
+            indexes = await connection.run_sync(lambda sync_connection: [index["name"] for index in inspect(sync_connection).get_indexes("provenance_records")])
         return columns, indexes
     finally:
         await engine.dispose()
-
-
 def test_initialize_database_upgrades_legacy_sqlite_provenance_schema() -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
         db_url = f"sqlite+aiosqlite:///{Path(temp_dir) / 'legacy.db'}"
         columns, indexes = asyncio.run(_upgrade_legacy_sqlite_database(db_url))
-
     assert "risk_score" in columns
     assert "token_count" in columns
     assert "cost_usd" in columns
     assert "is_redacted" in columns
-    # PART 2 #10/#11 — content commitments + privacy lifecycle state.
     assert "prompt_sha256" in columns
     assert "content_sha256" in columns
     assert "lifecycle_state" in columns

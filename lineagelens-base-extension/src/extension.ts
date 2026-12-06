@@ -23,32 +23,9 @@ import { CaptureHoverProvider } from './ide/hover';
 import { CaptureDecorations } from './ide/decorations';
 import { openFileTimeline } from './ide/timeline';
 import { resolveInsertTarget, insertIntoEditor, insertAtDocumentEnd } from './ide/insertTarget';
-
-/** Whether secrets should be scrubbed from data leaving the machine (default on). */
-function shouldRedactOnEgress(): boolean {
-  return vscode.workspace.getConfiguration('lineagelensBase').get<boolean>('redactSecretsOnEgress', true);
-}
-
-/**
- * Commands are invoked either with a raw id string (from the webview / detail
- * panel) or, from the palette, with no argument. Normalise to an id string.
- */
-function resolveId(idOrItem: unknown): string {
-  if (typeof idOrItem === 'string') { return idOrItem; }
-  if (idOrItem && typeof idOrItem === 'object' && 'record' in idOrItem) {
-    const rec = (idOrItem as { record?: { id?: string } }).record;
-    return typeof rec?.id === 'string' ? rec.id : '';
-  }
-  return '';
-}
-
+function shouldRedactOnEgress(): boolean {return vscode.workspace.getConfiguration('lineagelensBase').get<boolean>('redactSecretsOnEgress', true);}
+function resolveId(idOrItem: unknown): string {if (typeof idOrItem === 'string') { return idOrItem; } if (idOrItem && typeof idOrItem === 'object' && 'record' in idOrItem) {const rec = (idOrItem as { record?: { id?: string } }).record; return typeof rec?.id === 'string' ? rec.id : '';} return '';}
 const execFileAsync = promisify(execFile);
-
-/**
- * Best-effort list of absolute staged file paths for the pre-commit gate.
- * Returns null when git is unavailable or the folder is not a repo (the caller
- * then falls back to checking every captured file) — capture never depends on git.
- */
 async function getStagedFiles(cwd: string): Promise<string[] | null> {
   try {
     const root = (await execFileAsync('git', ['rev-parse', '--show-toplevel'], { cwd, windowsHide: true })).stdout.trim();
@@ -62,17 +39,7 @@ async function getStagedFiles(cwd: string): Promise<string[] | null> {
     return null;
   }
 }
-
-/**
- * Default location for export save dialogs. Undefined when no folder is open
- * (a relative `path.join('', name)` would otherwise produce a bogus default).
- */
-function defaultExportUri(fileName: string): vscode.Uri | undefined {
-  const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  return folder ? vscode.Uri.file(path.join(folder, fileName)) : undefined;
-}
-
-/** Write an export file, surfacing failures instead of throwing unhandled. */
+function defaultExportUri(fileName: string): vscode.Uri | undefined {const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath; return folder ? vscode.Uri.file(path.join(folder, fileName)) : undefined;}
 function writeExportFile(fsPath: string, content: string): boolean {
   try {
     fs.writeFileSync(fsPath, content, 'utf-8');
@@ -84,136 +51,62 @@ function writeExportFile(fsPath: string, content: string): boolean {
     return false;
   }
 }
-
-/** Write an export file, show confirmation, and offer to open it. */
 async function saveAndOfferOpen(uri: vscode.Uri, content: string, message: string): Promise<void> {
   if (!writeExportFile(uri.fsPath, content)) { return; }
   const open = await vscode.window.showInformationMessage(message, 'Open File');
-  if (open === 'Open File') {
-    Promise.resolve(vscode.workspace.openTextDocument(uri).then(doc => vscode.window.showTextDocument(doc))).catch(() => {});
-  }
+  if (open === 'Open File') {Promise.resolve(vscode.workspace.openTextDocument(uri).then(doc => vscode.window.showTextDocument(doc))).catch(() => {});}
 }
-
-/** Probe the local proxy health endpoint with a 1.5 s timeout. */
 async function isProxyHealthy(proxyHealthUrl: string): Promise<boolean> {
   if (!proxyHealthUrl) { return false; }
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 1500);
-  try {
-    const resp = await fetch(proxyHealthUrl, { method: 'GET', signal: controller.signal });
-    return resp.ok;
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timeoutId);
-  }
+  try {const resp = await fetch(proxyHealthUrl, { method: 'GET', signal: controller.signal }); return resp.ok;} catch {return false;} finally {clearTimeout(timeoutId);}
 }
-
-/** Inventory AI instruction files for the workspace folder containing `filePath`. */
-function instructionFilesFor(filePath: string): InstructionFile[] {
-  const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(filePath));
-  const root = folder?.uri.fsPath ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  return root ? scanInstructionFiles(root) : [];
-}
-
+function instructionFilesFor(filePath: string): InstructionFile[] {const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(filePath)); const root = folder?.uri.fsPath ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath; return root ? scanInstructionFiles(root) : [];}
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const store = await CaptureStore.create(context);
-
-  // Status bar — capture count (right side, click to refresh)
   const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   statusBar.command = 'lineagelens.refreshSidebar';
   statusBar.text = `$(history) ${store.count} captures`;
   statusBar.tooltip = 'LineageLens — click to refresh';
   statusBar.show();
   context.subscriptions.push(statusBar);
-
-  // Status bar — trash button (left side, always visible, click to clear all)
   const clearBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
   clearBar.command = 'lineagelens.clearAll';
   clearBar.text = `$(trash) LL: clear`;
   clearBar.tooltip = 'LineageLens: delete all AI captures';
   clearBar.show();
   context.subscriptions.push(clearBar);
-
-  // Status bar — mode indicator (right side, sits left of capture count at priority 100)
   const modeBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 99);
   modeBar.command = 'lineagelens.showModeInfo';
   modeBar.text = '$(sync~spin) LL: checking...';
   modeBar.tooltip = 'LineageLens mode — click for details';
   modeBar.show();
   context.subscriptions.push(modeBar);
-
-  // Sidebar — custom card-stack webview (replaces the native tree so the panel
-  // can carry its own background, elevation, and inline search/grouping).
   const webviewProvider = new CaptureWebviewProvider(store, () => syncUi());
-  context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider(
-      CaptureWebviewProvider.VIEW_ID,
-      webviewProvider,
-      { webviewOptions: { retainContextWhenHidden: true } },
-    ),
-  );
-
-  // Full UI sync after any store change: re-render the cards + status bar count
-  // + the in-editor surfaces (CodeLens / decorations).
+  context.subscriptions.push(vscode.window.registerWebviewViewProvider(CaptureWebviewProvider.VIEW_ID, webviewProvider, { webviewOptions: { retainContextWhenHidden: true } },),);
   const syncUi = () => {
     webviewProvider.refresh();
     statusBar.text = `$(history) ${store.count} captures`;
     refreshIdeSurfaces();
   };
-
-  // ── IDE-native surfaces: CodeLens, hover receipts, gutter decorations ─────────
   const codeLensProvider = new CaptureCodeLensProvider(store);
   const decorations = new CaptureDecorations(store);
-  context.subscriptions.push(
-    vscode.languages.registerCodeLensProvider({ scheme: 'file' }, codeLensProvider),
-    vscode.languages.registerHoverProvider({ scheme: 'file' }, new CaptureHoverProvider(store)),
-    decorations,
-  );
-
-  // Hoisted so syncUi (defined above) can call it; only invoked at runtime once
-  // codeLensProvider/decorations are initialised.
-  function refreshIdeSurfaces(): void {
-    codeLensProvider.refresh();
-    decorations.apply(vscode.window.activeTextEditor);
-  }
-
+  context.subscriptions.push(vscode.languages.registerCodeLensProvider({ scheme: 'file' }, codeLensProvider), vscode.languages.registerHoverProvider({ scheme: 'file' }, new CaptureHoverProvider(store)), decorations,);
+  function refreshIdeSurfaces(): void {codeLensProvider.refresh(); decorations.apply(vscode.window.activeTextEditor);}
   let lastActiveTextEditor = vscode.window.activeTextEditor;
-
-  // Repaint decorations when the user switches files.
-  context.subscriptions.push(
-    vscode.window.onDidChangeActiveTextEditor(editor => {
-      if (editor) { lastActiveTextEditor = editor; }
-      decorations.apply(editor);
-    }),
-  );
-
-  // Captured ranges shift as the user types — debounce a repaint of the active
-  // file so CodeLens/decorations follow the code without thrashing on each keypress.
+  context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(editor => {if (editor) { lastActiveTextEditor = editor; } decorations.apply(editor);}),);
   let ideDebounce: ReturnType<typeof setTimeout> | null = null;
   context.subscriptions.push(
-    vscode.workspace.onDidChangeTextDocument(e => {
-      if (e.document !== vscode.window.activeTextEditor?.document) { return; }
-      if (ideDebounce !== null) { clearTimeout(ideDebounce); }
-      ideDebounce = setTimeout(() => { ideDebounce = null; refreshIdeSurfaces(); }, 400);
-    }),
+    vscode.workspace.onDidChangeTextDocument(e => {if (e.document !== vscode.window.activeTextEditor?.document) { return; } if (ideDebounce !== null) { clearTimeout(ideDebounce); } ideDebounce = setTimeout(() => { ideDebounce = null; refreshIdeSurfaces(); }, 400);}),
     { dispose: () => { if (ideDebounce !== null) { clearTimeout(ideDebounce); } } },
   );
-
-  // Paint whatever file is already open at activation.
   decorations.apply(vscode.window.activeTextEditor);
-
-  // ── Shared record actions (reused by tree commands and the detail panel) ──────
-  // Insert-target resolution and the insert/open helpers live in ./ide/insertTarget.
   async function insertRecord(record: { insertedCode: string; fileName: string; filePath?: string }): Promise<void> {
     const target = resolveInsertTarget(record, lastActiveTextEditor);
     const editor = target.kind === 'none' ? undefined : target.editor;
-
     if (!editor) {
-      if (!record.filePath) {
-        vscode.window.showWarningMessage('LineageLens: No active editor — open a file first.');
-        return;
-      }
+      if (!record.filePath) {vscode.window.showWarningMessage('LineageLens: No active editor — open a file first.'); return;}
       try {
         if (!await insertAtDocumentEnd(record.filePath, record.insertedCode)) {
           vscode.window.showWarningMessage(`LineageLens: Could not insert code into "${record.fileName}".`);
@@ -223,12 +116,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
       return;
     }
-
     if (!await insertIntoEditor(editor, record.insertedCode)) {
       vscode.window.showWarningMessage(`LineageLens: Could not insert code into "${record.fileName}".`);
     }
   }
-
   function copyRecord(record: { insertedCode: string; fileName: string }): void {
     Promise.resolve(vscode.env.clipboard.writeText(record.insertedCode)).then(() => {
       vscode.window.showInformationMessage(`LineageLens: Copied code from "${record.fileName}".`);
@@ -236,12 +127,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       vscode.window.showWarningMessage('LineageLens: Copy failed — the clipboard is unavailable.');
     });
   }
-
   async function revealRecord(record: { filePath: string }): Promise<void> {
-    if (!record.filePath) {
-      vscode.window.showWarningMessage('LineageLens: This capture has no file path.');
-      return;
-    }
+    if (!record.filePath) {vscode.window.showWarningMessage('LineageLens: This capture has no file path.'); return;}
     try {
       const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(record.filePath));
       await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.One });
@@ -249,8 +136,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       vscode.window.showWarningMessage(`LineageLens: Could not open ${record.filePath} — the file may have moved or been deleted.`);
     }
   }
-
-  /** Confirm + delete one record. Returns true if it was removed. */
   async function deleteRecord(id: string, fileName: string): Promise<boolean> {
     const answer = await vscode.window.showWarningMessage(
       `Delete this capture from "${fileName}"? This cannot be undone.`,
@@ -262,46 +147,27 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     if (removed) { syncUi(); }
     return removed;
   }
-
-  // Capture service — refresh every surface (cards, status bar, CodeLens,
-  // decorations) the moment a new insertion is captured.
   const captureService = new CaptureService(store, statusBar, context, () => syncUi());
   captureService.start();
-  // Retry any pending outbox entries left over from a previous session.
   captureService.retryOutbox().catch(() => {});
   context.subscriptions.push({ dispose: () => captureService.dispose() });
-  // Flush/cancel any pending capture-store write on deactivate.
   context.subscriptions.push({ dispose: () => store.dispose() });
-
-  // Open capture detail panel
   context.subscriptions.push(
     vscode.commands.registerCommand('lineagelens.openCapture', (idOrItem: unknown) => {
       const id = resolveId(idOrItem);
       const record = id ? store.getById(id) : undefined;
-      if (!record) {
-        vscode.window.showErrorMessage('LineageLens: Capture not found.');
-        return;
-      }
+      if (!record) {vscode.window.showErrorMessage('LineageLens: Capture not found.'); return;}
       const panel = vscode.window.createWebviewPanel(
         'lineagelens.captureDetail',
         `Capture: ${record.fileName}`,
         vscode.ViewColumn.Beside,
-        // Retain context so an unsaved review-note draft and scroll position
-        // survive tab switches instead of reloading from the HTML string.
         { enableScripts: true, retainContextWhenHidden: true },
       );
-      // Inventory AI instruction files once; reused across panel rebuilds.
       const instructionFiles = instructionFilesFor(record.filePath);
       buildDetailPanel(panel, record, instructionFiles);
-
       panel.webview.onDidReceiveMessage(async (msg: { type: string; source?: string; state?: string; note?: string }) => {
-        // Always re-read from the store — the record may have changed since open.
         const current = store.getById(id);
-        if (!current) {
-          if (msg.type !== 'delete') { vscode.window.showWarningMessage('LineageLens: This capture no longer exists.'); }
-          panel.dispose();
-          return;
-        }
+        if (!current) {if (msg.type !== 'delete') { vscode.window.showWarningMessage('LineageLens: This capture no longer exists.'); } panel.dispose(); return;}
         switch (msg.type) {
           case 'insert': await insertRecord(current); break;
           case 'copy':   copyRecord(current); break;
@@ -313,7 +179,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             const src = msg.source as CaptureSource;
             if (src === 'ai' || src === 'paste' || src === 'unknown') {
               const updated = store.setClassification(id, src);
-              // Preserve the unsent note draft the panel carried along.
               const note = typeof msg.note === 'string' ? msg.note : '';
               const withNote = updated && note !== (updated.reviewNote ?? '')
                 ? (store.setReviewState(id, updated.reviewState ?? 'unreviewed', note) ?? updated)
@@ -324,8 +189,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           }
           case 'review': {
             const valid: ReviewState[] = ['unreviewed', 'reviewed', 'needs_changes', 'rejected', 'accepted'];
-            // A button click carries a target state; a bare "Save note" keeps the
-            // current state and only updates the note.
             const target = msg.state && valid.includes(msg.state as ReviewState)
               ? (msg.state as ReviewState)
               : (current.reviewState ?? 'unreviewed');
@@ -335,16 +198,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           }
           case 'recall': {
             const set = buildRecallSet(current, store.getAll());
-            if (set.matches.length === 0) {
-              vscode.window.showInformationMessage(
-                'LineageLens: no other captures resemble this block — nothing to recall.',
-              );
-              break;
-            }
-            const doc = await vscode.workspace.openTextDocument({
-              content: buildRecallReport(set),
-              language: 'markdown',
-            });
+            if (set.matches.length === 0) {vscode.window.showInformationMessage('LineageLens: no other captures resemble this block — nothing to recall.',); break;}
+            const doc = await vscode.workspace.openTextDocument({content: buildRecallReport(set), language: 'markdown',});
             await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.Beside });
             break;
           }
@@ -352,15 +207,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }, undefined, context.subscriptions);
     }),
   );
-
-  // Refresh sidebar
-  context.subscriptions.push(
-    vscode.commands.registerCommand('lineagelens.refreshSidebar', () => {
-      webviewProvider.refresh();
-      captureService.updateStatusBar();
-    }),
-  );
-
+  context.subscriptions.push(vscode.commands.registerCommand('lineagelens.refreshSidebar', () => {webviewProvider.refresh(); captureService.updateStatusBar();}),);
   context.subscriptions.push(
     vscode.commands.registerCommand('lineagelens.diagnostics', async () => {
       const cfg = vscode.workspace.getConfiguration('lineagelensBase');
@@ -379,19 +226,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.Beside });
     }),
   );
-
-  // Never Capture Here — right-click a file/folder in the explorer (or run
-  // from the palette with a file open) to add it to excludePatterns.
   context.subscriptions.push(
     vscode.commands.registerCommand('lineagelens.ignoreFromCapture', async (uri?: vscode.Uri) => {
       const target = (uri instanceof vscode.Uri ? uri : undefined)
         ?? vscode.window.activeTextEditor?.document.uri;
-      if (!target || target.scheme !== 'file') {
-        vscode.window.showInformationMessage(
-          'LineageLens: Right-click a file or folder in the Explorer, or run this with a file open.',
-        );
-        return;
-      }
+      if (!target || target.scheme !== 'file') {vscode.window.showInformationMessage('LineageLens: Right-click a file or folder in the Explorer, or run this with a file open.',); return;}
       let isDir = false;
       try {
         const stat = await vscode.workspace.fs.stat(target);
@@ -411,25 +250,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         vscode.window.showInformationMessage(`LineageLens: "${rel}" is already ignored.`);
         return;
       }
-      await scoped.update(
-        'excludePatterns',
-        [...current, pattern],
-        folder ? vscode.ConfigurationTarget.WorkspaceFolder : vscode.ConfigurationTarget.Global,
-      );
+      await scoped.update('excludePatterns', [...current, pattern], folder ? vscode.ConfigurationTarget.WorkspaceFolder : vscode.ConfigurationTarget.Global,);
       vscode.window.showInformationMessage(
         `LineageLens: will no longer capture ${isDir ? 'anything under ' : ''}"${rel}".`,
       );
     }),
   );
-
-  // Quick-find: fuzzy-search captures from the command palette and open the pick.
   context.subscriptions.push(
     vscode.commands.registerCommand('lineagelens.searchCaptures', async () => {
       const records = store.getAll();
-      if (records.length === 0) {
-        vscode.window.showInformationMessage('LineageLens: No captures yet — copy or generate code to create one.');
-        return;
-      }
+      if (records.length === 0) {vscode.window.showInformationMessage('LineageLens: No captures yet — copy or generate code to create one.'); return;}
       const pick = await vscode.window.showQuickPick(
         records.map(r => {
           const firstLine = (r.insertedCode ?? '').split('\n').map(l => l.trim()).find(Boolean) ?? '';
@@ -440,19 +270,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             id: r.id,
           };
         }),
-        {
-          placeHolder: 'Search captures by file, language, source, or code…',
-          matchOnDescription: true,
-          matchOnDetail: true,
-        },
+        {placeHolder: 'Search captures by file, language, source, or code…', matchOnDescription: true, matchOnDetail: true,},
       );
-      if (pick) {
-        vscode.commands.executeCommand('lineagelens.openCapture', pick.id);
-      }
+      if (pick) {vscode.commands.executeCommand('lineagelens.openCapture', pick.id);}
     }),
   );
-
-  // Clear all captures
   context.subscriptions.push(
     vscode.commands.registerCommand('lineagelens.clearAll', async () => {
       const answer = await vscode.window.showWarningMessage(
@@ -460,15 +282,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         { modal: true },
         'Clear All',
       );
-      if (answer === 'Clear All') {
-        store.clear();
-        syncUi();
-        vscode.window.showInformationMessage('LineageLens: All captures cleared.');
-      }
+      if (answer === 'Clear All') {store.clear(); syncUi(); vscode.window.showInformationMessage('LineageLens: All captures cleared.');}
     }),
   );
-
-  // Export as JSON
   context.subscriptions.push(
     vscode.commands.registerCommand('lineagelens.exportJson', async () => {
       const saveOptions: vscode.SaveDialogOptions = { filters: { JSON: ['json'] } };
@@ -488,8 +304,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       );
     }),
   );
-
-  // Export Agent Trace (cursor/agent-trace 0.1.0) — works in Easy Mode, no backend needed
   context.subscriptions.push(
     vscode.commands.registerCommand('lineagelens.exportAgentTrace', async () => {
       const cfg = vscode.workspace.getConfiguration('lineagelensBase');
@@ -512,114 +326,36 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       );
     }),
   );
-
-  // Insert capture code at the active editor cursor (also used by the context menu)
-  context.subscriptions.push(
-    vscode.commands.registerCommand('lineagelens.insertAtCursor', async (idOrItem: unknown) => {
-      const id = resolveId(idOrItem);
-      const record = id ? store.getById(id) : undefined;
-      if (!record) {
-        vscode.window.showErrorMessage('LineageLens: Capture not found.');
-        return;
-      }
-      await insertRecord(record);
-    }),
-  );
-
-  // Copy capture code to clipboard (context menu)
-  context.subscriptions.push(
-    vscode.commands.registerCommand('lineagelens.copyCode', (idOrItem: unknown) => {
-      const id = resolveId(idOrItem);
-      const record = id ? store.getById(id) : undefined;
-      if (!record) { return; }
-      copyRecord(record);
-    }),
-  );
-
-  // Delete a single capture (inline trash icon + context menu)
-  context.subscriptions.push(
-    vscode.commands.registerCommand('lineagelens.deleteCapture', async (idOrItem: unknown) => {
-      const id = resolveId(idOrItem);
-      const record = id ? store.getById(id) : undefined;
-      if (!record) { return; }
-      await deleteRecord(id, record.fileName);
-    }),
-  );
-
-  // Reveal the source file for a capture
-  context.subscriptions.push(
-    vscode.commands.registerCommand('lineagelens.revealInFile', async (idOrItem: unknown) => {
-      const id = resolveId(idOrItem);
-      const record = id ? store.getById(id) : undefined;
-      if (!record) { return; }
-      await revealRecord(record);
-    }),
-  );
-
-  // Show the AI timeline for the active file
-  context.subscriptions.push(
-    vscode.commands.registerCommand('lineagelens.showFileTimeline', () => {
-      openFileTimeline(store, context);
-    }),
-  );
-
-  // Toggle gutter focus mode (only drift / needs-changes captures)
+  context.subscriptions.push(vscode.commands.registerCommand('lineagelens.insertAtCursor', async (idOrItem: unknown) => {const id = resolveId(idOrItem); const record = id ? store.getById(id) : undefined; if (!record) {vscode.window.showErrorMessage('LineageLens: Capture not found.'); return;} await insertRecord(record);}),);
+  context.subscriptions.push(vscode.commands.registerCommand('lineagelens.copyCode', (idOrItem: unknown) => {const id = resolveId(idOrItem); const record = id ? store.getById(id) : undefined; if (!record) { return; } copyRecord(record);}),);
+  context.subscriptions.push(vscode.commands.registerCommand('lineagelens.deleteCapture', async (idOrItem: unknown) => {const id = resolveId(idOrItem); const record = id ? store.getById(id) : undefined; if (!record) { return; } await deleteRecord(id, record.fileName);}),);
+  context.subscriptions.push(vscode.commands.registerCommand('lineagelens.revealInFile', async (idOrItem: unknown) => {const id = resolveId(idOrItem); const record = id ? store.getById(id) : undefined; if (!record) { return; } await revealRecord(record);}),);
+  context.subscriptions.push(vscode.commands.registerCommand('lineagelens.showFileTimeline', () => {openFileTimeline(store, context);}),);
   context.subscriptions.push(
     vscode.commands.registerCommand('lineagelens.toggleFocusMode', () => {
       const on = decorations.toggleFocusMode();
       decorations.apply(vscode.window.activeTextEditor);
-      vscode.window.showInformationMessage(
-        on
-          ? 'LineageLens AI Focus Mode on — showing only drifted or needs-changes captures.'
-          : 'LineageLens AI Focus Mode off — showing all captures.',
-      );
+      vscode.window.showInformationMessage(on ? 'LineageLens AI Focus Mode on — showing only drifted or needs-changes captures.' : 'LineageLens AI Focus Mode off — showing all captures.',);
     }),
   );
-
-  // Pre-commit AI review gate
   context.subscriptions.push(
     vscode.commands.registerCommand('lineagelens.checkBeforeCommit', async () => {
-      // Union staged files across ALL workspace folders — gating only the
-      // first root would silently pass AI code staged in any other root.
       const folders = (vscode.workspace.workspaceFolders ?? []).map(f => f.uri.fsPath);
       const stagedByFolder = new Map<string, string[]>();
-      for (const folder of folders) {
-        const partial = await getStagedFiles(folder);
-        if (partial !== null) { stagedByFolder.set(folder, partial); }
-      }
-      // Union staged files across ALL roots — gating only the first root
-      // would silently pass AI code staged in any other root. Where git
-      // failed for a root, conservatively gate that root's captured files
-      // instead. Null (git failed everywhere) keeps the caller's
-      // all-captured-files fallback.
+      for (const folder of folders) {const partial = await getStagedFiles(folder); if (partial !== null) { stagedByFolder.set(folder, partial); }}
       let staged: string[] | null = null;
       if (stagedByFolder.size === folders.length && folders.length > 0) {
         staged = [...stagedByFolder.values()].flat();
       } else if (stagedByFolder.size > 0) {
         const failedRoots = folders.filter(f => !stagedByFolder.has(f));
-        const underFailedRoot = (p: string) => {
-          const resolved = path.resolve(p);
-          return failedRoots.some(r => resolved === path.resolve(r) || resolved.startsWith(path.resolve(r) + path.sep));
-        };
+        const underFailedRoot = (p: string) => {const resolved = path.resolve(p); return failedRoots.some(r => resolved === path.resolve(r) || resolved.startsWith(path.resolve(r) + path.sep));};
         staged = [...stagedByFolder.values()].flat();
-        for (const r of store.getAll()) {
-          if (r.filePath && underFailedRoot(r.filePath) && !staged.includes(r.filePath)) {
-            staged.push(r.filePath);
-          }
-        }
+        for (const r of store.getAll()) {if (r.filePath && underFailedRoot(r.filePath) && !staged.includes(r.filePath)) {staged.push(r.filePath);}}
       }
-
-      // git available but nothing staged → nothing to gate.
-      if (staged !== null && staged.length === 0) {
-        vscode.window.showInformationMessage('LineageLens: no staged changes to check.');
-        return;
-      }
-
-      // Fall back to all captured files when git is unavailable.
+      if (staged !== null && staged.length === 0) {vscode.window.showInformationMessage('LineageLens: no staged changes to check.'); return;}
       const targetPaths = staged ?? store.getAll().map(r => r.filePath);
       const scope = staged ? 'staged changes' : 'captured files (git unavailable)';
       const buckets = selectForGate(store.getAll(), targetPaths);
-
       if (!hasBlockingFindings(buckets)) {
         vscode.window.showInformationMessage(`LineageLens: ✓ ${gateSummaryLine(buckets)}`);
         return;
@@ -628,22 +364,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         `LineageLens: ${gateSummaryLine(buckets)} in ${scope}.`,
         'Show captures',
       );
-      if (action === 'Show captures') {
-        void vscode.commands.executeCommand('lineagelens.captures.focus');
-      }
+      if (action === 'Show captures') {void vscode.commands.executeCommand('lineagelens.captures.focus');}
     }),
   );
-
-  // Deterministic PR summary of AI-assisted changes (opens as a markdown doc)
-  context.subscriptions.push(
-    vscode.commands.registerCommand('lineagelens.exportPrSummary', async () => {
-      const summary = buildPrSummary(store.getAll());
-      const doc = await vscode.workspace.openTextDocument({ content: summary, language: 'markdown' });
-      await vscode.window.showTextDocument(doc, { preview: false });
-    }),
-  );
-
-  // Verify the local evidence store (tamper-evident chain + schema check)
+  context.subscriptions.push(vscode.commands.registerCommand('lineagelens.exportPrSummary', async () => {const summary = buildPrSummary(store.getAll()); const doc = await vscode.workspace.openTextDocument({ content: summary, language: 'markdown' }); await vscode.window.showTextDocument(doc, { preview: false });}),);
   context.subscriptions.push(
     vscode.commands.registerCommand('lineagelens.verifyEvidence', () => {
       void context.globalState.update('lineagelens.tour.verified', true);
@@ -655,24 +379,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
     }),
   );
-
-  // Export a verifiable evidence capsule (.llcapsule)
   context.subscriptions.push(
     vscode.commands.registerCommand('lineagelens.exportCapsule', async () => {
       const records = store.getAll();
-      if (records.length === 0) {
-        vscode.window.showInformationMessage('LineageLens: no captures to export.');
-        return;
-      }
-      // Capsules are full-fidelity so they stay verifiable — warn before writing
-      // one that carries detected secrets (redaction would break verification).
+      if (records.length === 0) {vscode.window.showInformationMessage('LineageLens: no captures to export.'); return;}
       if (shouldRedactOnEgress() && records.some(r => containsSecret(r.insertedCode))) {
-        const proceed = await vscode.window.showWarningMessage(
-          'This evidence capsule contains code with detected secrets. Redacting would break ' +
-            'verification, so the capsule keeps the original code. Export anyway?',
-          { modal: true },
-          'Export anyway',
-        );
+        const proceed = await vscode.window.showWarningMessage('This evidence capsule contains code with detected secrets. Redacting would break ' + 'verification, so the capsule keeps the original code. Export anyway?', { modal: true }, 'Export anyway',);
         if (proceed !== 'Export anyway') { return; }
       }
       const saveOptions: vscode.SaveDialogOptions = { filters: { 'LineageLens Capsule': ['llcapsule'] } };
@@ -690,19 +402,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       );
     }),
   );
-
-  // Mode detection — polls proxy health to switch status bar between Easy and Power
   async function checkMode(): Promise<void> {
     const cfg = vscode.workspace.getConfiguration('lineagelensBase');
     const proxyHealthUrl = (cfg.get<string>('proxyHealthUrl', 'http://localhost:8788/proxy-health') ?? '').trim();
     const backendUrl = (cfg.get<string>('backendUrl', '') ?? '').trim();
-
-    if (await isProxyHealthy(proxyHealthUrl)) {
-      modeBar.text = '$(shield) LL: Power';
-      modeBar.tooltip = 'LineageLens Power Mode — proxy is running, full prompt + model capture active';
-      return;
-    }
-
+    if (await isProxyHealthy(proxyHealthUrl)) {modeBar.text = '$(shield) LL: Power'; modeBar.tooltip = 'LineageLens Power Mode — proxy is running, full prompt + model capture active'; return;}
     if (backendUrl) {
       modeBar.text = '$(zap) LL: Easy';
       modeBar.tooltip = 'LineageLens Easy Mode — file-level captures sent to backend (confidence ~0.35). Start the proxy for Power Mode.';
@@ -711,81 +415,36 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       modeBar.tooltip = 'LineageLens Easy Mode — captures stored locally only. Set lineagelensBase.backendUrl to sync to a backend.';
     }
   }
-
   checkMode().catch(() => {});
-
   const modeCheckInterval = setInterval(() => { checkMode().catch(() => {}); }, 30_000);
   context.subscriptions.push({ dispose: () => clearInterval(modeCheckInterval) });
-
-  // One-time hint to upgrade to Power Mode when backend is configured but proxy is not running
   async function maybeShowUpgradeHint(): Promise<void> {
     const cfg = vscode.workspace.getConfiguration('lineagelensBase');
     const backendUrl = (cfg.get<string>('backendUrl', '') ?? '').trim();
     if (!backendUrl) { return; }
-
     const hasSeenHint = context.globalState.get<boolean>('lineagelens.proxyUpgradeHintShown', false);
     if (hasSeenHint) { return; }
-
     const proxyHealthUrl = (cfg.get<string>('proxyHealthUrl', 'http://localhost:8788/proxy-health') ?? '').trim();
     if (await isProxyHealthy(proxyHealthUrl)) { return; }
-
     context.globalState.update('lineagelens.proxyUpgradeHintShown', true);
-    const action = await vscode.window.showInformationMessage(
-      'LineageLens Easy Mode: file-level captures are flowing. Start the proxy for full prompt + model lineage (Power Mode).',
-      'Learn how',
-      'Dismiss',
-    );
-    if (action === 'Learn how') {
-      vscode.env.openExternal(vscode.Uri.parse('https://github.com/karnati-praveen/lineagelens#proxy'));
-    }
+    const action = await vscode.window.showInformationMessage('LineageLens Easy Mode: file-level captures are flowing. Start the proxy for full prompt + model lineage (Power Mode).', 'Learn how', 'Dismiss',);
+    if (action === 'Learn how') {vscode.env.openExternal(vscode.Uri.parse('https://github.com/karnati-praveen/lineagelens#proxy'));}
   }
-
   setTimeout(() => { maybeShowUpgradeHint().catch(() => {}); }, 5000);
-
-  // Show mode status on status bar click
-  context.subscriptions.push(
-    vscode.commands.registerCommand('lineagelens.showModeInfo', () => {
-      checkMode().then(() => {
-        vscode.window.showInformationMessage(modeBar.tooltip as string ?? 'LineageLens mode status');
-      }).catch(() => {});
-    }),
-  );
-
-  // First-run welcome + optional email capture (once per install, non-blocking)
+  context.subscriptions.push(vscode.commands.registerCommand('lineagelens.showModeInfo', () => {checkMode().then(() => {vscode.window.showInformationMessage(modeBar.tooltip as string ?? 'LineageLens mode status');}).catch(() => {});}),);
   void runWelcomeFlow(context);
-
-  // Email management commands
   context.subscriptions.push(
-    vscode.commands.registerCommand('lineagelens.openWelcome', () => {
-      openWelcomePanel(context, store);
-    }),
-    vscode.commands.registerCommand('lineagelens.saveEmail', async () => {
-      await promptAndSaveEmail(context, true);
-    }),
-    vscode.commands.registerCommand('lineagelens.removeEmail', async () => {
-      await removeEmail(context);
-    }),
-    vscode.commands.registerCommand('lineagelensBase.connectToServer', async (opts?: import('./sync/connectWizard').BaseConnectWizardOptions) => {
-      await runBaseConnectWizard(context, undefined, opts);
-    }),
-    vscode.commands.registerCommand('lineagelensBase.disconnectServer', async () => {
-      await disconnectBaseServer(context);
-    }),
+    vscode.commands.registerCommand('lineagelens.openWelcome', () => {openWelcomePanel(context, store);}),
+    vscode.commands.registerCommand('lineagelens.saveEmail', async () => {await promptAndSaveEmail(context, true);}),
+    vscode.commands.registerCommand('lineagelens.removeEmail', async () => {await removeEmail(context);}),
+    vscode.commands.registerCommand('lineagelensBase.connectToServer', async (opts?: import('./sync/connectWizard').BaseConnectWizardOptions) => {await runBaseConnectWizard(context, undefined, opts);}),
+    vscode.commands.registerCommand('lineagelensBase.disconnectServer', async () => {await disconnectBaseServer(context);}),
     vscode.window.registerUriHandler({
       handleUri(uri: vscode.Uri) {
         const path = uri.path.replace(/^\/+/, '');
-        if (path === 'connect') {
-          const params = new URLSearchParams(uri.query);
-          const code = params.get('code') || undefined;
-          const server = params.get('server') || undefined;
-          void runBaseConnectWizard(context, undefined, { prefilledCode: code, prefilledServer: server });
-        }
+        if (path === 'connect') {const params = new URLSearchParams(uri.query); const code = params.get('code') || undefined; const server = params.get('server') || undefined; void runBaseConnectWizard(context, undefined, { prefilledCode: code, prefilledServer: server });}
       }
     }),
   );
 }
-
-export function deactivate(): void {
-  // VS Code extension API requires this export. All cleanup happens via
-  // context.subscriptions disposables registered in activate().
-}
+export function deactivate(): void {}

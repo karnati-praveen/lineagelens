@@ -98,7 +98,7 @@ jobs:
           cp README.md                               "${BUNDLE}/README.md"
           cp lineagelens-scripts/quickstart-lite.sh "${BUNDLE}/quickstart.sh"
           cp lineagelens-scripts/reset-lite.sh      "${BUNDLE}/reset.sh"
-          cp lineagelens-scripts/commands-lite.md   "${BUNDLE}/COMMANDS.md"
+          cp lineagelens-scripts/COMMANDS.md        "${BUNDLE}/COMMANDS.md"
           chmod +x "${BUNDLE}/quickstart.sh" "${BUNDLE}/reset.sh"
 
           (cd "${TMPDIR}" && zip -r \
@@ -156,7 +156,7 @@ jobs:
           cp lineagelens-scripts/debug.ps1                 "${BUNDLE}/debug.ps1"
           cp lineagelens-scripts/quickstart-plus.sh        "${BUNDLE}/quickstart.sh"
           cp lineagelens-scripts/reset-plus.sh             "${BUNDLE}/reset.sh"
-          cp lineagelens-scripts/commands-plus.md          "${BUNDLE}/COMMANDS.md"
+          cp lineagelens-scripts/COMMANDS.md                 "${BUNDLE}/COMMANDS.md"
           chmod +x "${BUNDLE}/quickstart.sh" "${BUNDLE}/reset.sh" "${BUNDLE}/debug.sh"
 
           (cd "${TMPDIR}" && zip -r \
@@ -214,7 +214,7 @@ jobs:
           cp lineagelens-scripts/debug.ps1                "${BUNDLE}/debug.ps1"
           cp lineagelens-scripts/quickstart-max.sh        "${BUNDLE}/quickstart.sh"
           cp lineagelens-scripts/reset-max.sh             "${BUNDLE}/reset.sh"
-          cp lineagelens-scripts/commands-max.md          "${BUNDLE}/COMMANDS.md"
+          cp lineagelens-scripts/COMMANDS.md                "${BUNDLE}/COMMANDS.md"
           chmod +x "${BUNDLE}/quickstart.sh" "${BUNDLE}/reset.sh" "${BUNDLE}/debug.sh"
 
           (cd "${TMPDIR}" && zip -r \

@@ -1,882 +1,131 @@
-<!DOCTYPE html>
-<html lang="en" data-theme="dark">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>LineageLens — Governance Dashboard</title>
-<link rel="stylesheet" href="/static/dashboard.css">
-</head>
+<!DOCTYPE html><html lang="en" data-theme="dark">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>LineageLens — Governance Dashboard</title><link rel="stylesheet" href="/static/dashboard.css"></head>
 <body>
-
-<!-- ════ LOGIN ════ -->
-<div id="v-login" class="auth-view">
-  <div class="auth-card">
-    <div class="auth-logo">
-      <h1>Lineage<span style="color:var(--accent2)">Lens</span></h1>
-      <p>AI Code Provenance Dashboard</p>
-    </div>
-    <div id="al-login" role="status" aria-live="polite"></div>
-    <div class="field">
-      <label for="l-ws">Workspace <span style="text-transform:none;font-weight:normal;color:var(--text2)">(optional)</span></label>
-      <input id="l-ws" type="text" placeholder="leave blank if unsure" autocomplete="off">
-    </div>
-    <div class="field">
-      <label for="l-user">Username</label>
-      <input id="l-user" type="text" placeholder="username" autocomplete="username">
-    </div>
-    <div class="field">
-      <label for="l-pass">Password</label>
-      <input id="l-pass" type="password" placeholder="password" autocomplete="current-password">
-    </div>
-    <button id="btn-login" class="btn-full p">Sign In</button>
-    <div class="auth-footer">No account? <button class="link-btn" id="btn-show-reg">Register</button></div>
-  </div>
-</div>
-
-<!-- ════ REGISTER ════ -->
-<div id="v-reg" class="auth-view" style="display:none">
-  <div class="auth-card">
-    <div class="auth-logo">
-      <h1>Lineage<span style="color:var(--accent2)">Lens</span></h1>
-      <p>Create Account</p>
-    </div>
-    <div id="al-reg" role="status" aria-live="polite"></div>
-    <div class="field"><label for="r-ws">Workspace ID</label><input id="r-ws" type="text" placeholder="your-workspace"></div>
-    <div class="field"><label for="r-user">Username</label><input id="r-user" type="text" placeholder="username"></div>
-    <div class="field"><label for="r-pass">Password</label><input id="r-pass" type="password" placeholder="min 8 characters"></div>
-    <button id="btn-register" class="btn-full p">Create Account</button>
-    <div class="auth-footer"><button class="link-btn" id="btn-show-login">← Back to Sign In</button></div>
-  </div>
-</div>
-
-<!-- ════ APP SHELL ════ -->
+<div id="v-login" class="auth-view"><div class="auth-card"><div class="auth-logo"><h1>Lineage<span style="color:var(--accent2)">Lens</span></h1><p>AI Code Provenance Dashboard</p></div>
+<div id="al-login" role="status" aria-live="polite"></div><div class="field"><label for="l-ws">Workspace <span style="text-transform:none;font-weight:normal;color:var(--text2)">(optional)</span></label><input id="l-ws" type="text" placeholder="leave blank if unsure" autocomplete="off"></div><div class="field"><label for="l-user">Username</label><input id="l-user" type="text" placeholder="username" autocomplete="username"></div><div class="field"><label for="l-pass">Password</label><input id="l-pass" type="password" placeholder="password" autocomplete="current-password"></div><button id="btn-login" class="btn-full p">Sign In</button><div class="auth-footer">No account? <button class="link-btn" id="btn-show-reg">Register</button></div></div></div>
+<div id="v-reg" class="auth-view" style="display:none"><div class="auth-card"><div class="auth-logo"><h1>Lineage<span style="color:var(--accent2)">Lens</span></h1><p>Create Account</p></div>
+<div id="al-reg" role="status" aria-live="polite"></div><div class="field"><label for="r-ws">Workspace ID</label><input id="r-ws" type="text" placeholder="your-workspace"></div><div class="field"><label for="r-user">Username</label><input id="r-user" type="text" placeholder="username"></div><div class="field"><label for="r-pass">Password</label><input id="r-pass" type="password" placeholder="min 8 characters"></div><button id="btn-register" class="btn-full p">Create Account</button><div class="auth-footer"><button class="link-btn" id="btn-show-login">← Back to Sign In</button></div></div></div>
 <div id="v-app" class="app" style="display:none">
-
-  <!-- Mobile drawer overlay -->
-  <div id="drawer-overlay" class="drawer-overlay" aria-hidden="true"></div>
-
-  <!-- ── SIDEBAR ── -->
-  <aside class="sidebar" id="sidebar" aria-label="Main navigation">
-    <div class="sidebar-brand">
-      <span class="sidebar-brand-text">Lineage<b>Lens</b></span>
-      <button class="sidebar-toggle" id="sidebar-toggle" aria-label="Toggle sidebar" title="Collapse sidebar">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="15 18 9 12 15 6"></polyline>
-        </svg>
-      </button>
-    </div>
-
-    <nav class="sidebar-nav" aria-label="Dashboard sections">
-
-      <!-- Overview -->
-      <button class="nav-item on" data-t="dashboard" aria-current="page">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
-        <span class="nav-label">Overview</span>
-      </button>
-
-      <!-- Provenance -->
-      <div class="nav-section-title">Provenance</div>
-
-      <button class="nav-item" data-t="timeline">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-        <span class="nav-label">Timeline</span>
-      </button>
-
-      <button class="nav-item" data-t="graph">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
-        <span class="nav-label">Graph</span>
-      </button>
-
-      <button class="nav-item" data-t="alerts">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-        <span class="nav-label">Live Feed</span>
-        <span id="alert-badge" class="nav-badge" aria-label="New alerts"></span>
-      </button>
-
-      <button class="nav-item" data-t="search">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-        <span class="nav-label">Search</span>
-      </button>
-
-      <button class="nav-item" data-t="record">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
-        <span class="nav-label">Record Viewer</span>
-      </button>
-
-      <!-- Governance -->
-      <div class="nav-section-title">Governance</div>
-
-      <button class="nav-item" data-t="reviews" data-requires="plus">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
-        <span class="nav-label">Reviews</span>
-        <span class="tier-pill plus">Plus</span>
-      </button>
-
-      <button class="nav-item" data-t="quality">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
-        <span class="nav-label">Quality</span>
-      </button>
-
-      <button class="nav-item adm-nav" data-t="retention" data-requires="max" style="display:none">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-        <span class="nav-label">Retention</span>
-        <span class="tier-pill max">Max</span>
-      </button>
-
-      <!-- Analytics -->
-      <div class="nav-section-title">Analytics</div>
-
-      <button class="nav-item" data-t="developers" data-requires="plus">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
-        <span class="nav-label">Developer Activity</span>
-        <span class="tier-pill plus">Plus</span>
-      </button>
-
-      <!-- Admin -->
-      <div class="nav-section-title">Admin</div>
-
-      <button class="nav-item adm-nav" data-t="team" style="display:none">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-        <span class="nav-label">Team</span>
-      </button>
-
-      <button class="nav-item" data-t="workspace">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 4.93a10 10 0 0 0 0 14.14"></path></svg>
-        <span class="nav-label">Workspace</span>
-      </button>
-
-      <!-- Integrations -->
-      <div class="nav-section-title">Integrations</div>
-
-      <a class="nav-item" href="/connect" target="_blank" style="text-decoration:none;color:inherit;display:flex;align-items:center;">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
-        <span class="nav-label">Connect a Tool</span>
-      </a>
-
-      <button class="nav-item adm-nav" data-t="github" data-requires="plus" style="display:none">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><path d="M13 6h3a2 2 0 0 1 2 2v7"></path><line x1="6" y1="9" x2="6" y2="21"></line></svg>
-        <span class="nav-label">GitHub CI</span>
-        <span class="tier-pill plus">Plus</span>
-      </button>
-
-      <button class="nav-item" data-t="mcp" data-requires="plus">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
-        <span class="nav-label">MCP Server</span>
-        <span class="tier-pill plus">Plus</span>
-      </button>
-
-      <button class="nav-item adm-nav" data-t="export" style="display:none">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-        <span class="nav-label">Export</span>
-      </button>
-
-      <button class="nav-item adm-nav" data-t="scheduled-reports" data-requires="plus" style="display:none">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
-        <span class="nav-label">Digests</span>
-        <span class="tier-pill plus">Plus</span>
-      </button>
-
-      <button class="nav-item adm-nav" data-t="sso" data-requires="max" style="display:none">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-        <span class="nav-label">SSO / OIDC</span>
-        <span class="tier-pill max">Max</span>
-      </button>
-
-      <button class="nav-item adm-nav" data-t="routing" data-requires="plus" style="display:none">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line></svg>
-        <span class="nav-label">Model Routing</span>
-        <span class="tier-pill plus">Plus</span>
-      </button>
-
-    </nav>
-  </aside>
-
-  <!-- ── MAIN AREA ── -->
-  <div class="main-area">
-
-    <!-- TOP BAR -->
-    <header class="topbar" role="banner">
-      <button class="menu-btn" id="menu-btn" aria-label="Open navigation menu" aria-expanded="false">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
-      </button>
-      <div class="topbar-breadcrumb" id="topbar-breadcrumb" aria-live="polite">Overview</div>
-      <div class="topbar-right">
-        <button id="btn-topbar-connect" class="p" style="padding:5px 12px;font-size:12px;display:inline-flex;align-items:center;gap:5px;cursor:pointer" title="Generate pairing code for VS Code">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
-          Connect Client
-        </button>
-        <div class="mcp-status" title="Backend connection status">
-          <div id="mcp-dot" class="mcp-dot" aria-label="Backend connection"></div>
-          <span class="mcp-label" aria-hidden="true">Backend</span>
-        </div>
-        <span id="mode-bdg" class="tier-badge plus" title="Current tier">Plus</span>
-        <span id="role-bdg" class="role-badge"></span>
-        <span id="uname" class="username-text"></span>
-        <button id="theme-btn" class="icon-btn" aria-label="Toggle light/dark theme" title="Toggle theme">
-          <svg id="theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
-          <svg id="theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
-        </button>
-        <button id="logout-btn" class="s" style="padding:5px 12px;font-size:12px" aria-label="Sign out">Sign Out</button>
-      </div>
-    </header>
-
-    <!-- ── CONTENT ── -->
-    <main class="content" role="main" id="main-content">
-
-      <!-- UPGRADE / LOCK PANEL -->
-      <div id="upgrade-panel" class="view upgrade-panel">
-        <div class="upgrade-card">
-          <div class="upgrade-icon">🔒</div>
-          <h2 id="upgrade-title">Feature Locked</h2>
-          <p id="upgrade-body">This feature requires a higher tier.</p>
-          <span id="upgrade-tier-needed" class="tier-badge" style="margin:0 auto 16px"></span>
-          <div id="upgrade-features-wrap" style="text-align:left;margin:0 auto 18px;max-width:340px;display:none">
-            <p id="upgrade-features-head" style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--text2);margin:0 0 8px"></p>
-            <ul id="upgrade-features" class="upgrade-features"></ul>
-          </div>
-          <p style="font-size:12px;color:var(--text2)">Contact your admin or upgrade your LineageLens plan to unlock this section.</p>
-        </div>
-      </div>
-
-      <!-- ════ OVERVIEW / DASHBOARD ════ -->
-      <div id="t-dashboard" class="view on">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-          <div class="stitle">Governance Overview</div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <label for="d-from" style="display:inline;text-transform:none;letter-spacing:0;font-size:12px;color:var(--text2)">From</label>
-            <input id="d-from" type="date" style="padding:6px 10px;font-size:12px;width:145px" aria-label="Dashboard date from">
-            <label for="d-to" style="display:inline;text-transform:none;letter-spacing:0;font-size:12px;color:var(--text2)">To</label>
-            <input id="d-to" type="date" style="padding:6px 10px;font-size:12px;width:145px" aria-label="Dashboard date to">
-            <button id="btn-dash-refresh" class="s" style="padding:6px 14px;font-size:12px" aria-label="Refresh dashboard">Refresh</button>
-          </div>
-        </div>
-        <div class="data-source-bar">
-          <span id="data-source-badge"><span class="ds-badge unavailable">Unavailable</span></span>
-          <span id="ds-last-updated" class="ds-updated"></span>
-        </div>
-        <div id="dash-body" role="status" aria-live="polite">
-          <div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div>
-        </div>
-        <section class="trend-section" id="risk-trend-section" style="display:none">
-          <h2>Risk Trend (Last 30 Days)</h2>
-          <div style="position:relative;height:280px;">
-            <canvas id="riskTrendChart" aria-label="Risk trend line chart"></canvas>
-          </div>
-          <div id="risk-trend-placeholder" class="empty" style="display:none">Trend data coming soon</div>
-        </section>
-        <section class="trend-section" id="model-usage-section" style="display:none">
-          <h2>Model Usage (Last 30 Days)</h2>
-          <div style="position:relative;height:260px;">
-            <canvas id="modelUsageChart" aria-label="Model usage chart"></canvas>
-          </div>
-          <div id="model-usage-placeholder" class="empty" style="display:none">Model usage data coming soon</div>
-        </section>
-      </div>
-
-      <!-- ════ SEARCH ════ -->
-      <div id="t-search" class="view">
-        <div class="stitle">Provenance Search</div>
-        <div class="filters">
-          <div class="ff"><label for="s-kw">Keywords</label><input id="s-kw" type="text" placeholder="function name, snippet…"></div>
-          <div class="ff"><label for="s-model">Model</label><input id="s-model" type="text" placeholder="gpt-4o, claude…" list="model-datalist"><datalist id="model-datalist"></datalist></div>
-          <div class="ff"><label for="s-file">File path</label><input id="s-file" type="text" placeholder="src/auth.py"></div>
-          <div class="ff"><label for="s-from">Date from</label><input id="s-from" type="date"></div>
-          <div class="ff"><label for="s-to">Date to</label><input id="s-to" type="date"></div>
-          <button id="btn-search" class="p" aria-label="Run search">Search</button>
-        </div>
-        <div class="adv-filter-panel">
-          <h4>Advanced Filters</h4>
-          <div class="adv-filter-row">
-            <div class="ff" style="min-width:130px">
-              <label for="af-risk">Risk Level</label>
-              <select id="af-risk">
-                <option value="">All</option><option value="critical">Critical</option>
-                <option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
-              </select>
-            </div>
-            <div class="ff" style="min-width:160px">
-              <label for="af-model">Model filter</label>
-              <input id="af-model" type="text" placeholder="gpt-4o, claude…" list="model-datalist">
-            </div>
-            <div class="ff"><label for="af-from">Date from</label><input id="af-from" type="date"></div>
-            <div class="ff"><label for="af-to">Date to</label><input id="af-to" type="date"></div>
-            <div class="ff" style="min-width:150px">
-              <label for="af-capture">Capture Status</label>
-              <select id="af-capture">
-                <option value="">All</option><option value="full">Full</option>
-                <option value="partial">Partial</option><option value="unavailable">Unavailable</option>
-              </select>
-            </div>
-            <div class="adv-filter-check">
-              <input type="checkbox" id="af-has-prompt">
-              <label for="af-has-prompt" style="text-transform:none;letter-spacing:0;font-size:13px;font-weight:400;margin-bottom:0">Has prompt</label>
-            </div>
-          </div>
-          <div class="adv-filter-actions">
-            <button id="btn-adv-apply" class="p" aria-label="Apply advanced filters">Apply Filters</button>
-            <button id="btn-adv-clear" class="s" aria-label="Clear advanced filters">Clear</button>
-          </div>
-        </div>
-        <div id="search-body" role="status" aria-live="polite"></div>
-        <div class="pagination" id="search-pagination" style="display:none">
-          <button class="s" id="prevPage" aria-label="Previous page">← Previous</button>
-          <span id="pageInfo" style="font-size:12px;color:var(--text2)">Page 1 of 1 (0 records)</span>
-          <button class="s" id="nextPage" aria-label="Next page">Next →</button>
-          <label for="pageSize" style="display:inline;text-transform:none;letter-spacing:0;font-size:12px;color:var(--text2)">Per page</label>
-          <select id="pageSize" aria-label="Records per page">
-            <option value="10">10 per page</option>
-            <option value="20" selected>20 per page</option>
-            <option value="50">50 per page</option>
-          </select>
-        </div>
-      </div>
-
-      <!-- ════ RECORD VIEWER ════ -->
-      <div id="t-record" class="view">
-        <div class="stitle">Record Viewer</div>
-        <div style="display:flex;gap:10px;margin-bottom:20px">
-          <label for="rec-uuid" style="display:none">Record UUID</label>
-          <input id="rec-uuid" type="text" placeholder="Paste record UUID…" style="flex:1;max-width:440px" aria-label="Record UUID">
-          <button id="btn-load-rec" class="p" aria-label="Load record">Load</button>
-        </div>
-        <div id="rec-body"></div>
-      </div>
-
-      <!-- ════ TIMELINE ════ -->
-      <div id="t-timeline" class="view">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px">
-          <div class="stitle">Timeline &amp; Risk Heatmap</div>
-          <button id="btn-tl-refresh" class="s" style="padding:6px 14px;font-size:12px" aria-label="Refresh timeline">Refresh</button>
-        </div>
-        <div id="tl-body" role="status" aria-live="polite">
-          <div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div>
-        </div>
-      </div>
-
-      <!-- ════ GRAPH ════ -->
-      <div id="t-graph" class="view">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
-          <div class="stitle">File Lineage Graph <span class="sub">node size = insertions · color = risk · click to search</span></div>
-          <button id="btn-graph-refresh" class="s" style="padding:6px 14px;font-size:12px" aria-label="Refresh graph">Refresh</button>
-        </div>
-        <div id="graph-body" role="status" aria-live="polite">
-          <div class="loading"><div class="spin" aria-hidden="true"></div> Building graph…</div>
-        </div>
-      </div>
-
-      <!-- ════ LIVE FEED ════ -->
-      <div id="t-alerts" class="view">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
-          <div class="stitle">Live Capture Feed</div>
-          <div class="feed-controls">
-            <span id="feed-status" style="font-size:12px;color:var(--text2)" role="status" aria-live="polite">Polling every 30s</span>
-            <button id="btn-alerts-refresh" class="s" style="padding:6px 14px;font-size:12px" aria-label="Refresh live feed now">Refresh Now</button>
-          </div>
-        </div>
-        <div id="alert-feed" role="status" aria-live="polite">
-          <div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div>
-        </div>
-      </div>
-
-      <!-- ════ EXPORT ════ -->
-      <div id="t-export" class="view">
-        <div class="stitle">Audit Export <span class="sub">Admin only · up to 10,000 rows</span></div>
-        <div class="filters">
-          <div class="ff"><label for="e-from">Date from</label><input id="e-from" type="date"></div>
-          <div class="ff"><label for="e-to">Date to</label><input id="e-to" type="date"></div>
-          <div class="ff"><label for="e-dev">Developer</label><input id="e-dev" type="text" placeholder="git username"></div>
-          <div class="ff"><label for="e-file">File path</label><input id="e-file" type="text" placeholder="src/auth.py"></div>
-          <button id="btn-export-csv" class="p" aria-label="Download audit CSV">Download CSV</button>
-        </div>
-        <div id="al-export" role="status" aria-live="polite"></div>
-
-        <div class="export-async-section" id="async-export-section">
-          <h4 style="margin-bottom:12px">Large Export (Async)</h4>
-          <div class="new-form-row">
-            <label>Format
-              <select id="async-export-format" style="margin-top:4px">
-                <option value="json">JSON</option><option value="csv">CSV</option><option value="parquet">Parquet</option>
-              </select>
-            </label>
-            <label>Limit <input type="number" id="async-export-limit" value="1000" min="1" max="10000" style="width:90px;margin-top:4px"></label>
-            <button id="btn-start-async-export" class="p" style="align-self:flex-end">Start Export</button>
-          </div>
-          <div id="async-export-status" hidden style="margin-top:10px">
-            <p style="font-size:13px">Job: <code id="async-job-id">—</code> | Status: <strong id="async-job-status">—</strong></p>
-            <button id="async-download-btn" class="p" hidden style="margin-top:8px">Download</button>
-          </div>
-        </div>
-
-        <div class="export-async-section" id="agent-trace-export-section" style="margin-top:20px">
-          <h4 style="margin-bottom:4px">Agent Trace Export <span style="font-size:11px;color:var(--text2);font-weight:400;margin-left:6px">Portable · lineagelens-agent-trace/1</span></h4>
-          <p style="font-size:12px;color:var(--text2);margin-bottom:12px">Self-hosted record of <em>which AI tool wrote which code</em>. Import into any LineageLens instance or parse with any JSONL tool.</p>
-          <div class="new-form-row">
-            <label>Format
-              <select id="at-format" style="margin-top:4px">
-                <option value="jsonl">JSONL (recommended)</option><option value="json">JSON</option><option value="csv">CSV</option>
-              </select>
-            </label>
-            <label>Tool filter <input id="at-tool" type="text" placeholder="e.g. Claude Code" style="margin-top:4px;width:130px"></label>
-            <label>Min confidence <input id="at-conf" type="number" min="0" max="1" step="0.05" placeholder="0.0–1.0" style="margin-top:4px;width:80px"></label>
-            <button id="btn-at-export" class="p" style="align-self:flex-end">Export Agent Trace</button>
-          </div>
-          <div id="al-at-export" role="status" aria-live="polite" style="margin-top:8px"></div>
-        </div>
-
-        <div class="export-async-section" id="agent-trace-import-section" style="margin-top:20px">
-          <h4 style="margin-bottom:4px">Agent Trace Import</h4>
-          <p style="font-size:12px;color:var(--text2);margin-bottom:12px">Upload a JSONL file exported from any LineageLens instance. Duplicate UUIDs are skipped automatically.</p>
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <label style="background:var(--bg3);border:1px solid var(--border);border-radius:6px;padding:8px 14px;cursor:pointer;font-size:13px;color:var(--text);display:inline-flex;align-items:center;gap:6px">
-              Choose JSONL file
-              <input id="at-import-file" type="file" accept=".jsonl,.ndjson,.json" style="display:none">
-            </label>
-            <span id="at-import-filename" style="font-size:13px;color:var(--text2)">No file chosen</span>
-            <button id="at-import-btn" class="p" disabled>Import</button>
-          </div>
-          <div id="al-at-import" role="status" aria-live="polite" style="margin-top:8px"></div>
-        </div>
-      </div>
-
-      <!-- ════ TEAM ════ -->
-      <div id="t-team" class="view">
-        <div class="stitle">Team</div>
-        <div id="invite-box" class="invite-box" style="display:none">
-          <h3>Generate Invite Link</h3>
-          <p style="font-size:12px;color:var(--text2);margin-bottom:12px">Send this link to the engineer — they set their own username and password when they open it.</p>
-          <div id="al-invite" role="status" aria-live="polite"></div>
-          <div class="form-row">
-            <div class="field"><label for="inv-r">Role</label><select id="inv-r"><option value="member">Member</option><option value="admin">Admin</option></select></div>
-            <div class="field"><label for="inv-ttl">Expires in</label><select id="inv-ttl"><option value="1440">24 hours</option><option value="10080">7 days</option><option value="43200">30 days</option></select></div>
-            <div class="field"><label for="inv-uses">Max uses</label><input id="inv-uses" type="number" min="1" max="100" value="1" style="width:70px"></div>
-          </div>
-          <div style="margin-top:12px"><button id="btn-invite" class="p" aria-label="Generate invite link">Generate Link</button></div>
-          <div id="invite-link-result" hidden style="margin-top:14px;background:var(--bg3);border:1px solid var(--border);border-radius:6px;padding:12px">
-            <div style="font-size:11px;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Invite link — share with your engineer</div>
-            <div style="display:flex;align-items:center;gap:8px">
-              <input id="invite-link-url" type="text" readonly style="flex:1;font-family:var(--mono);font-size:12px;background:var(--bg2);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;min-width:0">
-              <button id="btn-copy-invite" class="s" style="white-space:nowrap;width:auto;padding:8px 12px">Copy</button>
-            </div>
-          </div>
-        </div>
-        <div id="team-body" role="status" aria-live="polite"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div>
-
-        <div class="mgrid-section" id="policy-config-section" style="display:none">
-          <h3>Policies</h3>
-          <div id="policy-list-body" role="status" aria-live="polite"><p class="placeholder">Loading policies…</p></div>
-          <button id="btn-new-policy" class="p" style="margin-top:8px">+ New Policy</button>
-          <div id="create-policy-form" hidden>
-            <h4 style="margin:12px 0 8px">New Policy</h4>
-            <div class="new-form-row">
-              <label>Name <input type="text" id="new-policy-name" placeholder="My Policy"></label>
-              <label>Type
-                <select id="new-policy-type">
-                  <option value="risk_rule">Risk Rule</option><option value="allowlist">Allowlist</option>
-                  <option value="blocklist">Blocklist</option><option value="prompt_pattern">Prompt Pattern</option>
-                </select>
-              </label>
-              <label>Action
-                <select id="new-policy-action">
-                  <option value="log">Log</option><option value="flag">Flag</option>
-                  <option value="alert">Alert</option><option value="block">Block</option>
-                </select>
-              </label>
-            </div>
-            <label style="display:block;margin-top:8px">Config (JSON)
-              <textarea id="new-policy-config" rows="3" placeholder='{"threshold": 80, "operator": "gte"}' style="width:100%;background:var(--bg3);border:1px solid var(--border);border-radius:6px;padding:8px;color:var(--text);font-size:13px;margin-top:4px"></textarea>
-            </label>
-            <div class="new-form-row" style="margin-top:10px">
-              <button id="btn-create-policy" class="p">Create</button>
-              <button id="btn-cancel-policy" class="s">Cancel</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="mgrid-section" id="alert-config-section" style="display:none">
-          <h3>Alert Channels</h3>
-          <div id="alert-config-list" role="status" aria-live="polite"><p class="placeholder">Loading alert configs…</p></div>
-          <button id="btn-new-alert-channel" class="p" style="margin-top:8px">+ New Alert Channel</button>
-          <div id="create-alert-form" hidden>
-            <h4 style="margin:12px 0 8px">New Alert Channel</h4>
-            <div class="new-form-row">
-              <label>Name <input type="text" id="new-alert-name" placeholder="Slack #ai-alerts"></label>
-              <label>Channel
-                <select id="new-alert-channel">
-                  <option value="slack">Slack</option><option value="teams">Teams</option>
-                  <option value="email">Email</option><option value="webhook">Webhook</option>
-                </select>
-              </label>
-            </div>
-            <div id="alert-channel-hint" class="hint-text" style="margin-top:6px">Paste your Slack incoming webhook URL in the config below.</div>
-            <label style="display:block;margin-top:8px">Config (JSON)
-              <textarea id="new-alert-config" rows="3" placeholder='{"webhook_url": "https://hooks.slack.com/..."}' style="width:100%;background:var(--bg3);border:1px solid var(--border);border-radius:6px;padding:8px;color:var(--text);font-size:13px;margin-top:4px"></textarea>
-            </label>
-            <label style="display:block;margin-top:8px">Trigger on (comma-separated)
-              <input type="text" id="new-alert-triggers" placeholder="high_risk, critical, policy_violation" style="margin-top:4px">
-            </label>
-            <div class="new-form-row" style="margin-top:10px">
-              <button id="btn-create-alert" class="p">Create</button>
-              <button id="btn-cancel-alert" class="s">Cancel</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- ════ DEVELOPERS ════ -->
-      <div id="t-developers" class="view">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px">
-          <div class="stitle">Developer Activity</div>
-          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-            <label for="dev-date-from" style="display:inline;text-transform:none;letter-spacing:0;font-size:12px;color:var(--text2)">From</label>
-            <input type="date" id="dev-date-from" style="padding:6px 10px;font-size:12px;width:145px" aria-label="Developer activity date from">
-            <label for="dev-date-to" style="display:inline;text-transform:none;letter-spacing:0;font-size:12px;color:var(--text2)">To</label>
-            <input type="date" id="dev-date-to" style="padding:6px 10px;font-size:12px;width:145px" aria-label="Developer activity date to">
-            <button id="btn-dev-refresh" class="p" style="padding:6px 14px;font-size:12px" aria-label="Refresh developer activity">Refresh</button>
-          </div>
-        </div>
-        <div id="dev-table-body" role="status" aria-live="polite"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div>
-        <div class="tl-chart-wrap" style="margin-top:20px">
-          <canvas id="devActivityChart" height="180" aria-label="Developer activity chart" role="graphics-document"></canvas>
-        </div>
-      </div>
-
-      <!-- ════ REVIEWS ════ -->
-      <div id="t-reviews" class="view">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px">
-          <div class="stitle">Reviewer Queue</div>
-          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-            <select id="review-status-filter" aria-label="Filter by status" style="padding:6px 10px;font-size:12px;width:auto">
-              <option value="">All statuses</option><option value="pending">Pending</option>
-              <option value="approved">Approved</option><option value="rejected">Rejected</option><option value="deferred">Deferred</option>
-            </select>
-            <button id="btn-reviews-refresh" class="p" style="padding:6px 14px;font-size:12px" aria-label="Refresh review queue">Refresh</button>
-          </div>
-        </div>
-        <div id="reviews-body" role="status" aria-live="polite"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div>
-      </div>
-
-      <!-- ════ GITHUB CI ════ -->
-      <div id="t-github" class="view">
-        <div class="stitle" style="margin-bottom:18px">GitHub CI Integration</div>
-        <div class="card" style="max-width:560px">
-          <h4 style="margin:0 0 14px">Risk Gate Configuration</h4>
-          <label style="display:block;margin-bottom:8px;font-size:13px">Risk Score Threshold (0–100)
-            <input id="gh-threshold" type="number" min="0" max="100" value="70" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px">
-          </label>
-          <label style="display:flex;align-items:center;gap:8px;margin-bottom:14px;font-size:13px;cursor:pointer">
-            <input id="gh-block" type="checkbox" checked>Block PR when risk score exceeds threshold
-          </label>
-          <label style="display:block;margin-bottom:14px;font-size:13px">Allowed Repositories (one per line, leave blank for all)
-            <textarea id="gh-repos" rows="3" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px;resize:vertical"></textarea>
-          </label>
-          <button id="btn-save-github" class="p">Save Configuration</button>
-          <div id="gh-msg" style="margin-top:10px;font-size:13px"></div>
-        </div>
-        <div class="card" style="max-width:560px;margin-top:18px">
-          <h4 style="margin:0 0 10px">GitHub Actions Workflow Snippet</h4>
-          <p style="font-size:12px;color:var(--text2);margin:0 0 10px">Add this step to your workflow file and set <code>LINEAGELENS_API_KEY</code> in repository secrets.</p>
-          <pre style="background:var(--bg);padding:12px;border-radius:6px;font-size:11px;overflow-x:auto;white-space:pre-wrap">- name: LineageLens Risk Check
-  uses: actions/github-script@v7
-  with:
-    script: |
-      const { execSync } = require('child_process');
-      const files = execSync('git diff --name-only HEAD~1').toString().trim().split('\n');
-      const apiKey = process.env.LINEAGELENS_API_KEY;
-      const base = process.env.LINEAGELENS_URL;
-      let maxRisk = 0; let failed = false;
-      for (const f of files) {
-        if (!/\.(py|js|ts|tsx|jsx|java|go|rs)$/.test(f)) continue;
-        const code = require('fs').readFileSync(f,'utf8');
-        const r = await fetch(`${base}/github/check`,{method:'POST',headers:{'Content-Type':'application/json','X-API-Key':apiKey},body:JSON.stringify({code,file_path:f})});
-        const j = await r.json();
-        if (j.riskScore > maxRisk) maxRisk = j.riskScore;
-        if (!j.passed) failed = true;
-        core.info(`${f}: ${j.riskScore} ${j.passed?'✅':'❌'}`);
-      }
-      if (failed) core.setFailed(`Risk gate failed (max score ${maxRisk})`);
-  env:
-    LINEAGELENS_API_KEY: ${{ secrets.LINEAGELENS_API_KEY }}
-    LINEAGELENS_URL: ${{ secrets.LINEAGELENS_URL }}</pre>
-        </div>
-      </div>
-
-      <!-- ════ MCP SERVER ════ -->
-      <div id="t-mcp" class="view">
-        <div class="stitle" style="margin-bottom:18px">MCP Server — Connect AI Assistants</div>
-        <div class="card" style="max-width:760px;margin-bottom:18px">
-          <h4 style="margin:0 0 10px">What this is</h4>
-          <p style="font-size:13px;margin:0 0 8px">The Model Context Protocol (MCP) server lets your AI assistants — Claude Code, Cursor, Continue, and any other MCP-capable client — query LineageLens's provenance history directly.</p>
-          <ul style="font-size:13px;color:var(--text);margin:0 0 8px 18px;padding:0">
-            <li>"What AI-generated code touched <code>auth/</code> this week?"</li>
-            <li>"Show me every Claude Sonnet insertion in <code>payments.py</code>."</li>
-            <li>"Which model produced the highest-risk edits in the last 7 days?"</li>
-          </ul>
-          <p style="font-size:13px;color:var(--text2);margin:0">All queries are scoped to your current workspace. Nothing leaves your network.</p>
-        </div>
-        <div class="card" style="max-width:760px;margin-bottom:18px">
-          <h4 style="margin:0 0 10px">Step 1 — Your backend URL</h4>
-          <div style="display:flex;gap:8px;align-items:center">
-            <input id="mcp-backend-url" readonly style="flex:1;padding:8px 10px;font-size:13px;font-family:var(--mono)">
-            <button id="btn-mcp-copy-url" class="s" style="padding:7px 14px;font-size:12px">Copy</button>
-          </div>
-        </div>
-        <div class="card" style="max-width:760px;margin-bottom:18px">
-          <h4 style="margin:0 0 10px">Step 2 — Generate an API key</h4>
-          <p style="font-size:13px;margin:0 0 8px">The MCP server authenticates to the backend using an API key. Generate one with the scopes <code>provenance:read</code> at minimum.</p>
-          <p style="font-size:13px;margin:0 0 8px">Admins: open the <strong>Team</strong> tab → <em>API Keys</em> section → <em>Generate API Key</em>.</p>
-          <p style="font-size:12px;color:var(--text2);margin:0">Non-admins can also use their personal access token (set <code>LINEAGELENS_USERNAME</code> + <code>LINEAGELENS_PASSWORD</code> in the MCP env instead).</p>
-        </div>
-        <div class="card" style="max-width:760px;margin-bottom:18px">
-          <h4 style="margin:0 0 10px">Step 3 — Paste this into your AI client's config</h4>
-          <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
-            <button class="s mcp-config-tab on" data-mcp="claude" id="mcp-tab-claude" style="padding:6px 14px;font-size:12px">Claude Code</button>
-            <button class="s mcp-config-tab" data-mcp="cursor" id="mcp-tab-cursor" style="padding:6px 14px;font-size:12px">Cursor</button>
-            <button class="s mcp-config-tab" data-mcp="continue" id="mcp-tab-continue" style="padding:6px 14px;font-size:12px">Continue</button>
-            <button class="s mcp-config-tab" data-mcp="windsurf" id="mcp-tab-windsurf" style="padding:6px 14px;font-size:12px">Windsurf</button>
-          </div>
-          <div id="mcp-config-claude" class="mcp-config-block">
-            <p style="font-size:12px;color:var(--text2);margin:0 0 4px">File: <code>~/.claude/settings.json</code></p>
-            <pre id="mcp-snippet-claude" style="background:var(--bg);padding:12px;border-radius:6px;font-size:11px;overflow-x:auto;white-space:pre;margin:0"></pre>
-          </div>
-          <div id="mcp-config-cursor" class="mcp-config-block" style="display:none">
-            <p style="font-size:12px;color:var(--text2);margin:0 0 4px">File: <code>~/.cursor/mcp.json</code></p>
-            <pre id="mcp-snippet-cursor" style="background:var(--bg);padding:12px;border-radius:6px;font-size:11px;overflow-x:auto;white-space:pre;margin:0"></pre>
-          </div>
-          <div id="mcp-config-continue" class="mcp-config-block" style="display:none">
-            <p style="font-size:12px;color:var(--text2);margin:0 0 4px">File: <code>~/.continue/config.json</code></p>
-            <pre id="mcp-snippet-continue" style="background:var(--bg);padding:12px;border-radius:6px;font-size:11px;overflow-x:auto;white-space:pre;margin:0"></pre>
-          </div>
-          <div id="mcp-config-windsurf" class="mcp-config-block" style="display:none">
-            <p style="font-size:12px;color:var(--text2);margin:0 0 4px">File: <code>~/.codeium/windsurf/mcp_config.json</code></p>
-            <pre id="mcp-snippet-windsurf" style="background:var(--bg);padding:12px;border-radius:6px;font-size:11px;overflow-x:auto;white-space:pre;margin:0"></pre>
-          </div>
-          <button id="btn-mcp-copy-snippet" class="p" style="margin-top:10px;padding:8px 16px;font-size:13px">Copy Config</button>
-          <span id="mcp-copy-msg" style="margin-left:10px;font-size:12px;color:var(--ok)"></span>
-        </div>
-        <div class="card" style="max-width:760px;margin-bottom:18px">
-          <h4 style="margin:0 0 10px">Available tools</h4>
-          <table style="font-size:12px;width:100%;border-collapse:collapse">
-            <thead><tr><th style="text-align:left;padding:6px 10px;border-bottom:1px solid var(--border);background:var(--bg3)">Tool</th><th style="text-align:left;padding:6px 10px;border-bottom:1px solid var(--border);background:var(--bg3)">What it does</th></tr></thead>
-            <tbody>
-              <tr><td style="padding:6px 10px;border-bottom:1px solid var(--border)"><code>search_provenance</code></td><td style="padding:6px 10px;border-bottom:1px solid var(--border)">Find AI-generated code by keyword, model, file path, or date range.</td></tr>
-              <tr><td style="padding:6px 10px;border-bottom:1px solid var(--border)"><code>get_record</code></td><td style="padding:6px 10px;border-bottom:1px solid var(--border)">Fetch the full provenance record for a UUID.</td></tr>
-              <tr><td style="padding:6px 10px;border-bottom:1px solid var(--border)"><code>list_recent</code></td><td style="padding:6px 10px;border-bottom:1px solid var(--border)">Recent AI insertions (newest first).</td></tr>
-              <tr><td style="padding:6px 10px;border-bottom:1px solid var(--border)"><code>check_file_risk</code></td><td style="padding:6px 10px;border-bottom:1px solid var(--border)">Risk profile for a specific file.</td></tr>
-              <tr><td style="padding:6px 10px;border-bottom:1px solid var(--border)"><code>get_insights</code></td><td style="padding:6px 10px;border-bottom:1px solid var(--border)">Workspace governance summary.</td></tr>
-              <tr><td style="padding:6px 10px"><code>explain_record</code></td><td style="padding:6px 10px">Plain-English explanation of a record.</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- ════ QUALITY METRICS ════ -->
-      <div id="t-quality" class="view">
-        <div class="stitle" style="margin-bottom:18px">Code Quality Metrics</div>
-        <div id="llm-banner" style="display:none;background:var(--warn-bg);border:1px solid var(--amber);border-radius:var(--r);padding:12px 16px;margin-bottom:18px;max-width:520px">
-          <b style="color:var(--amber)">AI explanations in fallback mode</b>
-          <span style="color:var(--text2);font-size:13px;margin-left:8px">No LLM API key configured — explanations use static heuristics.</span>
-          <button id="btn-show-llm-setup" class="s" style="margin-left:12px;padding:4px 10px;font-size:12px">Configure</button>
-        </div>
-        <div id="llm-setup-card" class="card" style="display:none;max-width:520px;margin-bottom:18px;border-color:var(--amber)">
-          <h4 style="margin:0 0 12px;color:var(--amber)">Configure LLM for AI Explanations</h4>
-          <label style="display:block;margin-bottom:8px;font-size:13px">API Key (OpenAI-compatible)
-            <input id="llm-key-input" type="password" placeholder="sk-..." style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px">
-          </label>
-          <label style="display:block;margin-bottom:12px;font-size:13px">Model
-            <input id="llm-model-input" type="text" value="gpt-4o-mini" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px">
-          </label>
-          <div style="display:flex;gap:8px;align-items:center">
-            <button id="btn-save-llm" class="p">Save</button>
-            <button id="btn-cancel-llm" class="s">Cancel</button>
-            <span id="llm-key-msg" style="font-size:13px"></span>
-          </div>
-          <p style="color:var(--text2);font-size:12px;margin-top:10px">Set <code>EXPLAIN_LLM_API_KEY</code> env var for persistence across restarts.</p>
-        </div>
-        <div class="card" style="max-width:520px;margin-bottom:18px">
-          <h4 style="margin:0 0 12px">Analyze a Record</h4>
-          <div style="display:flex;gap:8px">
-            <input id="q-uuid" type="text" placeholder="Provenance record UUID" style="flex:1;padding:7px 10px;font-size:13px">
-            <button id="btn-quality-analyze" class="p">Analyze</button>
-          </div>
-          <div id="q-result" style="margin-top:14px"></div>
-        </div>
-        <div class="card" style="max-width:520px">
-          <h4 style="margin:0 0 12px">Batch Analysis</h4>
-          <textarea id="q-batch" rows="4" placeholder="One UUID per line (max 100)" style="width:100%;padding:7px 10px;font-size:13px;resize:vertical;margin-bottom:8px"></textarea>
-          <button id="btn-quality-batch" class="p">Run Batch</button>
-          <div id="q-batch-result" style="margin-top:14px"></div>
-        </div>
-      </div>
-
-      <!-- ════ SCHEDULED DIGESTS ════ -->
-      <div id="t-scheduled-reports" class="view">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px">
-          <div class="stitle">Scheduled Digests</div>
-          <button id="btn-new-digest" class="p" style="padding:6px 14px;font-size:12px">+ New Digest</button>
-        </div>
-        <div id="digests-create" style="display:none;margin-bottom:18px">
-          <div class="card" style="max-width:480px">
-            <h4 style="margin:0 0 14px">Create Digest</h4>
-            <label style="display:block;margin-bottom:8px;font-size:13px">Name
-              <input id="dig-name" type="text" placeholder="Weekly risk summary" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px">
-            </label>
-            <label style="display:block;margin-bottom:8px;font-size:13px">Type
-              <select id="dig-type" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px">
-                <option value="usage">Usage</option><option value="risk_summary">Risk Summary</option><option value="team_activity">Team Activity</option>
-              </select>
-            </label>
-            <label style="display:block;margin-bottom:8px;font-size:13px">Frequency
-              <select id="dig-freq" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px">
-                <option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option>
-              </select>
-            </label>
-            <label style="display:block;margin-bottom:14px;font-size:13px">Recipients (comma-separated emails)
-              <input id="dig-recipients" type="text" placeholder="alice@example.com, bob@example.com" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px">
-            </label>
-            <div style="display:flex;gap:8px">
-              <button id="btn-create-digest" class="p">Create</button>
-              <button id="btn-cancel-digest" class="s">Cancel</button>
-            </div>
-            <div id="dig-msg" style="margin-top:10px;font-size:13px"></div>
-          </div>
-        </div>
-        <div id="digests-body" role="status" aria-live="polite"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div>
-      </div>
-
-      <!-- ════ SSO ════ -->
-      <div id="t-sso" class="view">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px">
-          <div class="stitle">SSO / OIDC Providers</div>
-          <button id="btn-add-sso" class="p" style="padding:6px 14px;font-size:12px">+ Add Provider</button>
-        </div>
-        <div id="sso-create" style="display:none;margin-bottom:18px">
-          <div class="card" style="max-width:480px">
-            <h4 style="margin:0 0 14px">Add OIDC Provider</h4>
-            <label style="display:block;margin-bottom:8px;font-size:13px">Display Name
-              <input id="sso-name" type="text" placeholder="Okta" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px">
-            </label>
-            <label style="display:block;margin-bottom:8px;font-size:13px">Issuer URL
-              <input id="sso-issuer" type="url" placeholder="https://your-domain.okta.com" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px">
-            </label>
-            <label style="display:block;margin-bottom:8px;font-size:13px">Client ID
-              <input id="sso-client-id" type="text" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px">
-            </label>
-            <label style="display:block;margin-bottom:14px;font-size:13px">Client Secret
-              <input id="sso-client-secret" type="password" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px">
-            </label>
-            <div style="display:flex;gap:8px">
-              <button id="btn-create-sso" class="p">Add Provider</button>
-              <button id="btn-cancel-sso" class="s">Cancel</button>
-            </div>
-            <div id="sso-msg" style="margin-top:10px;font-size:13px"></div>
-          </div>
-        </div>
-        <div id="sso-body" role="status" aria-live="polite"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div>
-      </div>
-
-      <!-- ════ MODEL ROUTING ════ -->
-      <div id="t-routing" class="view">
-        <div class="stitle" style="margin-bottom:4px">Model Routing</div>
-        <p style="color:var(--text2);font-size:13px;margin:0 0 20px">Automatically downgrade simple requests to cheaper models. Each provider keeps its own policy — changes take up to 60 seconds to reach the proxy.</p>
-        <div id="routing-body"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div>
-      </div>
-
-      <!-- ════ WORKSPACE ════ -->
-      <div id="t-workspace" class="view">
-        <div class="stitle" style="margin-bottom:18px">Workspace</div>
-        <div id="workspace-body"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div>
-
-        <!-- Account / change password -->
-        <div class="card" style="max-width:480px;margin-top:22px">
-          <h4 style="margin:0 0 14px">Change Password</h4>
-          <label style="display:block;margin-bottom:10px;font-size:13px">Current Password
-            <input id="pw-current" type="password" autocomplete="current-password" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px;box-sizing:border-box">
-          </label>
-          <label style="display:block;margin-bottom:10px;font-size:13px">New Password
-            <input id="pw-new" type="password" autocomplete="new-password" placeholder="min 8 chars, upper, lower, digit, symbol" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px;box-sizing:border-box">
-          </label>
-          <label style="display:block;margin-bottom:14px;font-size:13px">Confirm New Password
-            <input id="pw-confirm" type="password" autocomplete="new-password" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px;box-sizing:border-box">
-          </label>
-          <button class="p" data-action="change-password">Update Password</button>
-          <div id="pw-msg" style="margin-top:10px;font-size:13px" role="status" aria-live="polite"></div>
-        </div>
-      </div>
-
-      <!-- ════ RETENTION & REDACTION (Max) ════ -->
-      <div id="t-retention" class="view">
-        <div class="stitle" style="margin-bottom:4px">Retention &amp; Redaction</div>
-        <p style="color:var(--text2);font-size:13px;margin:0 0 20px">Automatically redact prompt contents and purge old provenance records on a per-workspace schedule. Admin only.</p>
-        <div id="retention-body"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div>
-      </div>
-
-    </main><!-- /content -->
-  </div><!-- /main-area -->
-</div><!-- /app -->
-
-<!-- ════ RECORD DETAIL MODAL ════ -->
-<div id="rec-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Provenance record detail">
-  <div class="modal" tabindex="-1">
-    <div class="modal-hdr">
-      <h3>Provenance Record</h3>
-      <button class="modal-close" id="btn-modal-close" aria-label="Close record detail">×</button>
-    </div>
-    <div class="modal-body" id="modal-body"></div>
-  </div>
+<div id="drawer-overlay" class="drawer-overlay" aria-hidden="true"></div><aside class="sidebar" id="sidebar" aria-label="Main navigation"><div class="sidebar-brand"><span class="sidebar-brand-text">Lineage<b>Lens</b></span><button class="sidebar-toggle" id="sidebar-toggle" aria-label="Toggle sidebar" title="Collapse sidebar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg></button></div><nav class="sidebar-nav" aria-label="Dashboard sections"><button class="nav-item on" data-t="dashboard" aria-current="page"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg><span class="nav-label">Overview</span></button><div class="nav-section-title">Provenance</div><button class="nav-item" data-t="timeline"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg><span class="nav-label">Timeline</span></button><button class="nav-item" data-t="graph"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg><span class="nav-label">Graph</span></button><button class="nav-item" data-t="alerts"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg><span class="nav-label">Live Feed</span><span id="alert-badge" class="nav-badge" aria-label="New alerts"></span></button><button class="nav-item" data-t="search"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg><span class="nav-label">Search</span></button><button class="nav-item" data-t="record"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg><span class="nav-label">Record Viewer</span></button><div class="nav-section-title">Governance</div><button class="nav-item" data-t="reviews" data-requires="plus"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg><span class="nav-label">Reviews</span><span class="tier-pill plus">Plus</span></button><button class="nav-item" data-t="quality"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg><span class="nav-label">Quality</span></button><button class="nav-item adm-nav" data-t="retention" data-requires="max" style="display:none"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg><span class="nav-label">Retention</span><span class="tier-pill max">Max</span></button><div class="nav-section-title">Analytics</div><button class="nav-item" data-t="developers" data-requires="plus"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg><span class="nav-label">Developer Activity</span><span class="tier-pill plus">Plus</span></button><div class="nav-section-title">Admin</div><button class="nav-item adm-nav" data-t="team" style="display:none"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg><span class="nav-label">Team</span></button><button class="nav-item" data-t="workspace"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 4.93a10 10 0 0 0 0 14.14"></path></svg><span class="nav-label">Workspace</span></button><div class="nav-section-title">Integrations</div><a class="nav-item" href="/connect" target="_blank" style="text-decoration:none;color:inherit;display:flex;align-items:center;"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg><span class="nav-label">Connect a Tool</span></a><button class="nav-item adm-nav" data-t="github" data-requires="plus" style="display:none"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><path d="M13 6h3a2 2 0 0 1 2 2v7"></path><line x1="6" y1="9" x2="6" y2="21"></line></svg><span class="nav-label">GitHub CI</span><span class="tier-pill plus">Plus</span></button><button class="nav-item" data-t="mcp" data-requires="plus"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg><span class="nav-label">MCP Server</span><span class="tier-pill plus">Plus</span></button><button class="nav-item adm-nav" data-t="export" style="display:none"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg><span class="nav-label">Export</span></button><button class="nav-item adm-nav" data-t="scheduled-reports" data-requires="plus" style="display:none"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg><span class="nav-label">Digests</span><span class="tier-pill plus">Plus</span></button><button class="nav-item adm-nav" data-t="sso" data-requires="max" style="display:none"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg><span class="nav-label">SSO / OIDC</span><span class="tier-pill max">Max</span></button><button class="nav-item adm-nav" data-t="routing" data-requires="plus" style="display:none"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line></svg><span class="nav-label">Model Routing</span><span class="tier-pill plus">Plus</span></button></nav></aside><div class="main-area"><header class="topbar" role="banner"><button class="menu-btn" id="menu-btn" aria-label="Open navigation menu" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg></button><div class="topbar-breadcrumb" id="topbar-breadcrumb" aria-live="polite">Overview</div><div class="topbar-right"><button id="btn-topbar-connect" class="p" style="padding:5px 12px;font-size:12px;display:inline-flex;align-items:center;gap:5px;cursor:pointer" title="Generate pairing code for VS Code"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
+Connect Client
+</button><div class="mcp-status" title="Backend connection status">
+<div id="mcp-dot" class="mcp-dot" aria-label="Backend connection"></div><span class="mcp-label" aria-hidden="true">Backend</span></div><span id="mode-bdg" class="tier-badge plus" title="Current tier">Plus</span><span id="role-bdg" class="role-badge"></span><span id="uname" class="username-text"></span><button id="theme-btn" class="icon-btn" aria-label="Toggle light/dark theme" title="Toggle theme"><svg id="theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg><svg id="theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button><button id="logout-btn" class="s" style="padding:5px 12px;font-size:12px" aria-label="Sign out">Sign Out</button></div></header><main class="content" role="main" id="main-content">
+<div id="upgrade-panel" class="view upgrade-panel"><div class="upgrade-card"><div class="upgrade-icon">🔒</div><h2 id="upgrade-title">Feature Locked</h2><p id="upgrade-body">This feature requires a higher tier.</p><span id="upgrade-tier-needed" class="tier-badge" style="margin:0 auto 16px"></span>
+<div id="upgrade-features-wrap" style="text-align:left;margin:0 auto 18px;max-width:340px;display:none"><p id="upgrade-features-head" style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--text2);margin:0 0 8px"></p><ul id="upgrade-features" class="upgrade-features"></ul></div><p style="font-size:12px;color:var(--text2)">Contact your admin or upgrade your LineageLens plan to unlock this section.</p></div></div>
+<div id="t-dashboard" class="view on"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px"><div class="stitle">Governance Overview</div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label for="d-from" style="display:inline;text-transform:none;letter-spacing:0;font-size:12px;color:var(--text2)">From</label><input id="d-from" type="date" style="padding:6px 10px;font-size:12px;width:145px" aria-label="Dashboard date from"><label for="d-to" style="display:inline;text-transform:none;letter-spacing:0;font-size:12px;color:var(--text2)">To</label><input id="d-to" type="date" style="padding:6px 10px;font-size:12px;width:145px" aria-label="Dashboard date to"><button id="btn-dash-refresh" class="s" style="padding:6px 14px;font-size:12px" aria-label="Refresh dashboard">Refresh</button></div></div><div class="data-source-bar"><span id="data-source-badge"><span class="ds-badge unavailable">Unavailable</span></span><span id="ds-last-updated" class="ds-updated"></span></div>
+<div id="dash-body" role="status" aria-live="polite"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div>
+<section class="trend-section" id="risk-trend-section" style="display:none"><h2>Risk Trend (Last 30 Days)</h2><div style="position:relative;height:280px;"><canvas id="riskTrendChart" aria-label="Risk trend line chart"></canvas></div>
+<div id="risk-trend-placeholder" class="empty" style="display:none">Trend data coming soon</div></section>
+<section class="trend-section" id="model-usage-section" style="display:none"><h2>Model Usage (Last 30 Days)</h2><div style="position:relative;height:260px;"><canvas id="modelUsageChart" aria-label="Model usage chart"></canvas></div>
+<div id="model-usage-placeholder" class="empty" style="display:none">Model usage data coming soon</div></section>
 </div>
-
-<!-- ════ CONNECT EXTENSION MODAL ════ -->
-<div id="connect-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Connect an Extension" style="display:none">
-  <div class="modal" tabindex="-1" style="max-width:540px">
-    <div class="modal-hdr">
-      <h3>Connect VS Code Extension</h3>
-      <button class="modal-close" id="btn-connect-modal-close" aria-label="Close modal">×</button>
-    </div>
-    <div class="modal-body">
-      <p style="font-size:13px;color:var(--text2);margin:0 0 16px">Generate a short-lived pairing code to link your VS Code / Cursor extension to this server in one click.</p>
-      
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">
-        <div>
-          <label style="font-size:11px;font-weight:600;text-transform:uppercase;color:var(--text2);display:block;margin-bottom:4px">Client</label>
-          <select id="conn-client" style="width:100%;padding:6px 10px;font-size:12px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px">
-            <option value="vscode-power">VS Code (Power Mode)</option>
-            <option value="vscode-base">VS Code (Base Mode — Ingest)</option>
-          </select>
-        </div>
-        <div>
-          <label style="font-size:11px;font-weight:600;text-transform:uppercase;color:var(--text2);display:block;margin-bottom:4px">Label (Optional)</label>
-          <input id="conn-label" type="text" placeholder="e.g. alice-macbook" style="width:100%;padding:6px 10px;font-size:12px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px">
-        </div>
-      </div>
-
-      <button id="btn-conn-generate" class="p" style="padding:7px 16px;font-size:13px;margin-bottom:16px">Generate Connect Code</button>
-
-      <div id="conn-result" style="display:none;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:16px;text-align:center">
-        <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.1em;color:var(--accent2);margin-bottom:6px">Your Pairing Code</div>
-        <div id="conn-code-val" style="font-size:24px;font-weight:800;letter-spacing:2px;font-family:var(--mono);color:#fff;margin-bottom:8px">LL-XXXXX-XXXXX</div>
-        
-        <div style="display:flex;justify-content:center;align-items:center;gap:8px;margin-bottom:12px">
-          <span id="conn-timer" style="font-size:11px;color:var(--text2);background:var(--bg2);padding:2px 8px;border-radius:10px">⏱ Expires in 10:00</span>
-          <span id="conn-live-badge" class="badge active" style="font-size:11px;display:none">
-            <span id="conn-live-dot" style="width:6px;height:6px;border-radius:50%;background:var(--accent2);display:inline-block"></span>
-            <span id="conn-live-text">Waiting for connection...</span>
-          </span>
-        </div>
-
-        <div style="display:flex;gap:8px;justify-content:center;margin-bottom:14px;flex-wrap:wrap">
-          <button id="btn-conn-copy" class="s" style="padding:6px 12px;font-size:12px">Copy Code</button>
-          <a id="conn-deeplink" href="#" class="p" style="text-decoration:none;padding:6px 12px;font-size:12px;display:inline-flex;align-items:center;gap:4px">Open in VS Code</a>
-        </div>
-
-        <div style="text-align:left;background:var(--bg2);padding:10px;border-radius:6px;font-size:11px;color:var(--text2)">
-          <div><b>CLI Snippet:</b></div>
-          <code id="conn-cli-snippet" style="display:block;margin-top:4px;word-break:break-all">export LINEAGELENS_BACKEND_URL=...</code>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-
+<div id="t-search" class="view"><div class="stitle">Provenance Search</div><div class="filters"><div class="ff"><label for="s-kw">Keywords</label><input id="s-kw" type="text" placeholder="function name, snippet…"></div><div class="ff"><label for="s-model">Model</label><input id="s-model" type="text" placeholder="gpt-4o, claude…" list="model-datalist"><datalist id="model-datalist"></datalist></div><div class="ff"><label for="s-file">File path</label><input id="s-file" type="text" placeholder="src/auth.py"></div><div class="ff"><label for="s-from">Date from</label><input id="s-from" type="date"></div><div class="ff"><label for="s-to">Date to</label><input id="s-to" type="date"></div><button id="btn-search" class="p" aria-label="Run search">Search</button></div><div class="adv-filter-panel"><h4>Advanced Filters</h4><div class="adv-filter-row"><div class="ff" style="min-width:130px"><label for="af-risk">Risk Level</label><select id="af-risk"><option value="">All</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div><div class="ff" style="min-width:160px"><label for="af-model">Model filter</label><input id="af-model" type="text" placeholder="gpt-4o, claude…" list="model-datalist"></div><div class="ff"><label for="af-from">Date from</label><input id="af-from" type="date"></div><div class="ff"><label for="af-to">Date to</label><input id="af-to" type="date"></div><div class="ff" style="min-width:150px"><label for="af-capture">Capture Status</label><select id="af-capture"><option value="">All</option><option value="full">Full</option><option value="partial">Partial</option><option value="unavailable">Unavailable</option></select></div><div class="adv-filter-check"><input type="checkbox" id="af-has-prompt"><label for="af-has-prompt" style="text-transform:none;letter-spacing:0;font-size:13px;font-weight:400;margin-bottom:0">Has prompt</label></div></div><div class="adv-filter-actions"><button id="btn-adv-apply" class="p" aria-label="Apply advanced filters">Apply Filters</button><button id="btn-adv-clear" class="s" aria-label="Clear advanced filters">Clear</button></div></div>
+<div id="search-body" role="status" aria-live="polite"></div><div class="pagination" id="search-pagination" style="display:none"><button class="s" id="prevPage" aria-label="Previous page">← Previous</button><span id="pageInfo" style="font-size:12px;color:var(--text2)">Page 1 of 1 (0 records)</span><button class="s" id="nextPage" aria-label="Next page">Next →</button><label for="pageSize" style="display:inline;text-transform:none;letter-spacing:0;font-size:12px;color:var(--text2)">Per page</label><select id="pageSize" aria-label="Records per page"><option value="10">10 per page</option><option value="20" selected>20 per page</option><option value="50">50 per page</option></select></div></div>
+<div id="t-record" class="view"><div class="stitle">Record Viewer</div><div style="display:flex;gap:10px;margin-bottom:20px"><label for="rec-uuid" style="display:none">Record UUID</label><input id="rec-uuid" type="text" placeholder="Paste record UUID…" style="flex:1;max-width:440px" aria-label="Record UUID"><button id="btn-load-rec" class="p" aria-label="Load record">Load</button></div>
+<div id="rec-body"></div></div>
+<div id="t-timeline" class="view"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px"><div class="stitle">Timeline &amp; Risk Heatmap</div><button id="btn-tl-refresh" class="s" style="padding:6px 14px;font-size:12px" aria-label="Refresh timeline">Refresh</button></div>
+<div id="tl-body" role="status" aria-live="polite"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div></div>
+<div id="t-graph" class="view"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px"><div class="stitle">File Lineage Graph <span class="sub">node size = insertions · color = risk · click to search</span></div><button id="btn-graph-refresh" class="s" style="padding:6px 14px;font-size:12px" aria-label="Refresh graph">Refresh</button></div>
+<div id="graph-body" role="status" aria-live="polite"><div class="loading"><div class="spin" aria-hidden="true"></div> Building graph…</div></div></div>
+<div id="t-alerts" class="view"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px"><div class="stitle">Live Capture Feed</div><div class="feed-controls"><span id="feed-status" style="font-size:12px;color:var(--text2)" role="status" aria-live="polite">Polling every 30s</span><button id="btn-alerts-refresh" class="s" style="padding:6px 14px;font-size:12px" aria-label="Refresh live feed now">Refresh Now</button></div></div>
+<div id="alert-feed" role="status" aria-live="polite"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div></div>
+<div id="t-export" class="view"><div class="stitle">Audit Export <span class="sub">Admin only · up to 10,000 rows</span></div><div class="filters"><div class="ff"><label for="e-from">Date from</label><input id="e-from" type="date"></div><div class="ff"><label for="e-to">Date to</label><input id="e-to" type="date"></div><div class="ff"><label for="e-dev">Developer</label><input id="e-dev" type="text" placeholder="git username"></div><div class="ff"><label for="e-file">File path</label><input id="e-file" type="text" placeholder="src/auth.py"></div><button id="btn-export-csv" class="p" aria-label="Download audit CSV">Download CSV</button></div>
+<div id="al-export" role="status" aria-live="polite"></div><div class="export-async-section" id="async-export-section"><h4 style="margin-bottom:12px">Large Export (Async)</h4><div class="new-form-row"><label>Format
+<select id="async-export-format" style="margin-top:4px"><option value="json">JSON</option><option value="csv">CSV</option><option value="parquet">Parquet</option></select></label><label>Limit <input type="number" id="async-export-limit" value="1000" min="1" max="10000" style="width:90px;margin-top:4px"></label><button id="btn-start-async-export" class="p" style="align-self:flex-end">Start Export</button></div>
+<div id="async-export-status" hidden style="margin-top:10px"><p style="font-size:13px">Job: <code id="async-job-id">—</code> | Status: <strong id="async-job-status">—</strong></p><button id="async-download-btn" class="p" hidden style="margin-top:8px">Download</button></div></div><div class="export-async-section" id="agent-trace-export-section" style="margin-top:20px"><h4 style="margin-bottom:4px">Agent Trace Export <span style="font-size:11px;color:var(--text2);font-weight:400;margin-left:6px">Portable · lineagelens-agent-trace/1</span></h4><p style="font-size:12px;color:var(--text2);margin-bottom:12px">Self-hosted record of <em>which AI tool wrote which code</em>. Import into any LineageLens instance or parse with any JSONL tool.</p><div class="new-form-row"><label>Format
+<select id="at-format" style="margin-top:4px"><option value="jsonl">JSONL (recommended)</option><option value="json">JSON</option><option value="csv">CSV</option></select></label><label>Tool filter <input id="at-tool" type="text" placeholder="e.g. Claude Code" style="margin-top:4px;width:130px"></label><label>Min confidence <input id="at-conf" type="number" min="0" max="1" step="0.05" placeholder="0.0–1.0" style="margin-top:4px;width:80px"></label><button id="btn-at-export" class="p" style="align-self:flex-end">Export Agent Trace</button></div>
+<div id="al-at-export" role="status" aria-live="polite" style="margin-top:8px"></div></div><div class="export-async-section" id="agent-trace-import-section" style="margin-top:20px"><h4 style="margin-bottom:4px">Agent Trace Import</h4><p style="font-size:12px;color:var(--text2);margin-bottom:12px">Upload a JSONL file exported from any LineageLens instance. Duplicate UUIDs are skipped automatically.</p><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><label style="background:var(--bg3);border:1px solid var(--border);border-radius:6px;padding:8px 14px;cursor:pointer;font-size:13px;color:var(--text);display:inline-flex;align-items:center;gap:6px">
+Choose JSONL file
+<input id="at-import-file" type="file" accept=".jsonl,.ndjson,.json" style="display:none"></label><span id="at-import-filename" style="font-size:13px;color:var(--text2)">No file chosen</span><button id="at-import-btn" class="p" disabled>Import</button></div>
+<div id="al-at-import" role="status" aria-live="polite" style="margin-top:8px"></div></div></div>
+<div id="t-team" class="view"><div class="stitle">Team</div>
+<div id="invite-box" class="invite-box" style="display:none"><h3>Generate Invite Link</h3><p style="font-size:12px;color:var(--text2);margin-bottom:12px">Send this link to the engineer — they set their own username and password when they open it.</p>
+<div id="al-invite" role="status" aria-live="polite"></div><div class="form-row"><div class="field"><label for="inv-r">Role</label><select id="inv-r"><option value="member">Member</option><option value="admin">Admin</option></select></div><div class="field"><label for="inv-ttl">Expires in</label><select id="inv-ttl"><option value="1440">24 hours</option><option value="10080">7 days</option><option value="43200">30 days</option></select></div><div class="field"><label for="inv-uses">Max uses</label><input id="inv-uses" type="number" min="1" max="100" value="1" style="width:70px"></div></div><div style="margin-top:12px"><button id="btn-invite" class="p" aria-label="Generate invite link">Generate Link</button></div>
+<div id="invite-link-result" hidden style="margin-top:14px;background:var(--bg3);border:1px solid var(--border);border-radius:6px;padding:12px"><div style="font-size:11px;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Invite link — share with your engineer</div><div style="display:flex;align-items:center;gap:8px"><input id="invite-link-url" type="text" readonly style="flex:1;font-family:var(--mono);font-size:12px;background:var(--bg2);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:6px 8px;min-width:0"><button id="btn-copy-invite" class="s" style="white-space:nowrap;width:auto;padding:8px 12px">Copy</button></div></div></div>
+<div id="team-body" role="status" aria-live="polite"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div><div class="mgrid-section" id="policy-config-section" style="display:none"><h3>Policies</h3>
+<div id="policy-list-body" role="status" aria-live="polite"><p class="placeholder">Loading policies…</p></div><button id="btn-new-policy" class="p" style="margin-top:8px">+ New Policy</button>
+<div id="create-policy-form" hidden><h4 style="margin:12px 0 8px">New Policy</h4><div class="new-form-row"><label>Name <input type="text" id="new-policy-name" placeholder="My Policy"></label><label>Type
+<select id="new-policy-type"><option value="risk_rule">Risk Rule</option><option value="allowlist">Allowlist</option><option value="blocklist">Blocklist</option><option value="prompt_pattern">Prompt Pattern</option></select></label><label>Action
+<select id="new-policy-action"><option value="log">Log</option><option value="flag">Flag</option><option value="alert">Alert</option><option value="block">Block</option></select></label></div><label style="display:block;margin-top:8px">Config (JSON)
+<textarea id="new-policy-config" rows="3" placeholder='{"threshold": 80, "operator": "gte"}' style="width:100%;background:var(--bg3);border:1px solid var(--border);border-radius:6px;padding:8px;color:var(--text);font-size:13px;margin-top:4px"></textarea></label><div class="new-form-row" style="margin-top:10px"><button id="btn-create-policy" class="p">Create</button><button id="btn-cancel-policy" class="s">Cancel</button></div></div></div><div class="mgrid-section" id="alert-config-section" style="display:none"><h3>Alert Channels</h3>
+<div id="alert-config-list" role="status" aria-live="polite"><p class="placeholder">Loading alert configs…</p></div><button id="btn-new-alert-channel" class="p" style="margin-top:8px">+ New Alert Channel</button>
+<div id="create-alert-form" hidden><h4 style="margin:12px 0 8px">New Alert Channel</h4><div class="new-form-row"><label>Name <input type="text" id="new-alert-name" placeholder="Slack #ai-alerts"></label><label>Channel
+<select id="new-alert-channel"><option value="slack">Slack</option><option value="teams">Teams</option><option value="email">Email</option><option value="webhook">Webhook</option></select></label></div>
+<div id="alert-channel-hint" class="hint-text" style="margin-top:6px">Paste your Slack incoming webhook URL in the config below.</div><label style="display:block;margin-top:8px">Config (JSON)
+<textarea id="new-alert-config" rows="3" placeholder='{"webhook_url": "https://hooks.slack.com/..."}' style="width:100%;background:var(--bg3);border:1px solid var(--border);border-radius:6px;padding:8px;color:var(--text);font-size:13px;margin-top:4px"></textarea></label><label style="display:block;margin-top:8px">Trigger on (comma-separated)
+<input type="text" id="new-alert-triggers" placeholder="high_risk, critical, policy_violation" style="margin-top:4px"></label><div class="new-form-row" style="margin-top:10px"><button id="btn-create-alert" class="p">Create</button><button id="btn-cancel-alert" class="s">Cancel</button></div></div></div></div>
+<div id="t-developers" class="view"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px"><div class="stitle">Developer Activity</div><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label for="dev-date-from" style="display:inline;text-transform:none;letter-spacing:0;font-size:12px;color:var(--text2)">From</label><input type="date" id="dev-date-from" style="padding:6px 10px;font-size:12px;width:145px" aria-label="Developer activity date from"><label for="dev-date-to" style="display:inline;text-transform:none;letter-spacing:0;font-size:12px;color:var(--text2)">To</label><input type="date" id="dev-date-to" style="padding:6px 10px;font-size:12px;width:145px" aria-label="Developer activity date to"><button id="btn-dev-refresh" class="p" style="padding:6px 14px;font-size:12px" aria-label="Refresh developer activity">Refresh</button></div></div>
+<div id="dev-table-body" role="status" aria-live="polite"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div><div class="tl-chart-wrap" style="margin-top:20px"><canvas id="devActivityChart" height="180" aria-label="Developer activity chart" role="graphics-document"></canvas></div></div>
+<div id="t-reviews" class="view"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px"><div class="stitle">Reviewer Queue</div><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><select id="review-status-filter" aria-label="Filter by status" style="padding:6px 10px;font-size:12px;width:auto"><option value="">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="deferred">Deferred</option></select><button id="btn-reviews-refresh" class="p" style="padding:6px 14px;font-size:12px" aria-label="Refresh review queue">Refresh</button></div></div>
+<div id="reviews-body" role="status" aria-live="polite"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div></div>
+<div id="t-github" class="view"><div class="stitle" style="margin-bottom:18px">GitHub CI Integration</div><div class="card" style="max-width:560px"><h4 style="margin:0 0 14px">Risk Gate Configuration</h4><label style="display:block;margin-bottom:8px;font-size:13px">Risk Score Threshold (0–100)
+<input id="gh-threshold" type="number" min="0" max="100" value="70" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px"></label><label style="display:flex;align-items:center;gap:8px;margin-bottom:14px;font-size:13px;cursor:pointer"><input id="gh-block" type="checkbox" checked>Block PR when risk score exceeds threshold
+</label><label style="display:block;margin-bottom:14px;font-size:13px">Allowed Repositories (one per line, leave blank for all)
+<textarea id="gh-repos" rows="3" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px;resize:vertical"></textarea></label><button id="btn-save-github" class="p">Save Configuration</button>
+<div id="gh-msg" style="margin-top:10px;font-size:13px"></div></div><div class="card" style="max-width:560px;margin-top:18px"><h4 style="margin:0 0 10px">GitHub Actions Workflow Snippet</h4><p style="font-size:12px;color:var(--text2);margin:0 0 10px">Add this step to your workflow file and set <code>LINEAGELENS_API_KEY</code> in repository secrets.</p><pre style="background:var(--bg);padding:12px;border-radius:6px;font-size:11px;overflow-x:auto;white-space:pre-wrap">- name: LineageLens Risk Check
+uses: actions/github-script@v7
+with:
+script: |
+const { execSync } = require('child_process');
+const files = execSync('git diff --name-only HEAD~1').toString().trim().split('\n');
+const apiKey = process.env.LINEAGELENS_API_KEY;
+const base = process.env.LINEAGELENS_URL;
+let maxRisk = 0; let failed = false;
+for (const f of files) {
+if (!/\.(py|js|ts|tsx|jsx|java|go|rs)$/.test(f)) continue;
+const code = require('fs').readFileSync(f,'utf8');
+const r = await fetch(`${base}/github/check`,{method:'POST',headers:{'Content-Type':'application/json','X-API-Key':apiKey},body:JSON.stringify({code,file_path:f})});
+const j = await r.json();
+if (j.riskScore > maxRisk) maxRisk = j.riskScore;
+if (!j.passed) failed = true;
+core.info(`${f}: ${j.riskScore} ${j.passed?'✅':'❌'}`);
+}
+if (failed) core.setFailed(`Risk gate failed (max score ${maxRisk})`);
+env:
+LINEAGELENS_API_KEY: ${{ secrets.LINEAGELENS_API_KEY }}
+LINEAGELENS_URL: ${{ secrets.LINEAGELENS_URL }}</pre></div></div>
+<div id="t-mcp" class="view"><div class="stitle" style="margin-bottom:18px">MCP Server — Connect AI Assistants</div><div class="card" style="max-width:760px;margin-bottom:18px"><h4 style="margin:0 0 10px">What this is</h4><p style="font-size:13px;margin:0 0 8px">The Model Context Protocol (MCP) server lets your AI assistants — Claude Code, Cursor, Continue, and any other MCP-capable client — query LineageLens's provenance history directly.</p><ul style="font-size:13px;color:var(--text);margin:0 0 8px 18px;padding:0"><li>"What AI-generated code touched <code>auth/</code> this week?"</li><li>"Show me every Claude Sonnet insertion in <code>payments.py</code>."</li><li>"Which model produced the highest-risk edits in the last 7 days?"</li></ul><p style="font-size:13px;color:var(--text2);margin:0">All queries are scoped to your current workspace. Nothing leaves your network.</p></div><div class="card" style="max-width:760px;margin-bottom:18px"><h4 style="margin:0 0 10px">Step 1 — Your backend URL</h4><div style="display:flex;gap:8px;align-items:center"><input id="mcp-backend-url" readonly style="flex:1;padding:8px 10px;font-size:13px;font-family:var(--mono)"><button id="btn-mcp-copy-url" class="s" style="padding:7px 14px;font-size:12px">Copy</button></div></div><div class="card" style="max-width:760px;margin-bottom:18px"><h4 style="margin:0 0 10px">Step 2 — Generate an API key</h4><p style="font-size:13px;margin:0 0 8px">The MCP server authenticates to the backend using an API key. Generate one with the scopes <code>provenance:read</code> at minimum.</p><p style="font-size:13px;margin:0 0 8px">Admins: open the <strong>Team</strong> tab → <em>API Keys</em> section → <em>Generate API Key</em>.</p><p style="font-size:12px;color:var(--text2);margin:0">Non-admins can also use their personal access token (set <code>LINEAGELENS_USERNAME</code> + <code>LINEAGELENS_PASSWORD</code> in the MCP env instead).</p></div><div class="card" style="max-width:760px;margin-bottom:18px"><h4 style="margin:0 0 10px">Step 3 — Paste this into your AI client's config</h4><div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap"><button class="s mcp-config-tab on" data-mcp="claude" id="mcp-tab-claude" style="padding:6px 14px;font-size:12px">Claude Code</button><button class="s mcp-config-tab" data-mcp="cursor" id="mcp-tab-cursor" style="padding:6px 14px;font-size:12px">Cursor</button><button class="s mcp-config-tab" data-mcp="continue" id="mcp-tab-continue" style="padding:6px 14px;font-size:12px">Continue</button><button class="s mcp-config-tab" data-mcp="windsurf" id="mcp-tab-windsurf" style="padding:6px 14px;font-size:12px">Windsurf</button></div>
+<div id="mcp-config-claude" class="mcp-config-block"><p style="font-size:12px;color:var(--text2);margin:0 0 4px">File: <code>~/.claude/settings.json</code></p><pre id="mcp-snippet-claude" style="background:var(--bg);padding:12px;border-radius:6px;font-size:11px;overflow-x:auto;white-space:pre;margin:0"></pre></div>
+<div id="mcp-config-cursor" class="mcp-config-block" style="display:none"><p style="font-size:12px;color:var(--text2);margin:0 0 4px">File: <code>~/.cursor/mcp.json</code></p><pre id="mcp-snippet-cursor" style="background:var(--bg);padding:12px;border-radius:6px;font-size:11px;overflow-x:auto;white-space:pre;margin:0"></pre></div>
+<div id="mcp-config-continue" class="mcp-config-block" style="display:none"><p style="font-size:12px;color:var(--text2);margin:0 0 4px">File: <code>~/.continue/config.json</code></p><pre id="mcp-snippet-continue" style="background:var(--bg);padding:12px;border-radius:6px;font-size:11px;overflow-x:auto;white-space:pre;margin:0"></pre></div>
+<div id="mcp-config-windsurf" class="mcp-config-block" style="display:none"><p style="font-size:12px;color:var(--text2);margin:0 0 4px">File: <code>~/.codeium/windsurf/mcp_config.json</code></p><pre id="mcp-snippet-windsurf" style="background:var(--bg);padding:12px;border-radius:6px;font-size:11px;overflow-x:auto;white-space:pre;margin:0"></pre></div><button id="btn-mcp-copy-snippet" class="p" style="margin-top:10px;padding:8px 16px;font-size:13px">Copy Config</button><span id="mcp-copy-msg" style="margin-left:10px;font-size:12px;color:var(--ok)"></span></div><div class="card" style="max-width:760px;margin-bottom:18px"><h4 style="margin:0 0 10px">Available tools</h4><table style="font-size:12px;width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:6px 10px;border-bottom:1px solid var(--border);background:var(--bg3)">Tool</th><th style="text-align:left;padding:6px 10px;border-bottom:1px solid var(--border);background:var(--bg3)">What it does</th></tr></thead><tbody><tr><td style="padding:6px 10px;border-bottom:1px solid var(--border)"><code>search_provenance</code></td><td style="padding:6px 10px;border-bottom:1px solid var(--border)">Find AI-generated code by keyword, model, file path, or date range.</td></tr><tr><td style="padding:6px 10px;border-bottom:1px solid var(--border)"><code>get_record</code></td><td style="padding:6px 10px;border-bottom:1px solid var(--border)">Fetch the full provenance record for a UUID.</td></tr><tr><td style="padding:6px 10px;border-bottom:1px solid var(--border)"><code>list_recent</code></td><td style="padding:6px 10px;border-bottom:1px solid var(--border)">Recent AI insertions (newest first).</td></tr><tr><td style="padding:6px 10px;border-bottom:1px solid var(--border)"><code>check_file_risk</code></td><td style="padding:6px 10px;border-bottom:1px solid var(--border)">Risk profile for a specific file.</td></tr><tr><td style="padding:6px 10px;border-bottom:1px solid var(--border)"><code>get_insights</code></td><td style="padding:6px 10px;border-bottom:1px solid var(--border)">Workspace governance summary.</td></tr><tr><td style="padding:6px 10px"><code>explain_record</code></td><td style="padding:6px 10px">Plain-English explanation of a record.</td></tr></tbody></table></div></div>
+<div id="t-quality" class="view"><div class="stitle" style="margin-bottom:18px">Code Quality Metrics</div>
+<div id="llm-banner" style="display:none;background:var(--warn-bg);border:1px solid var(--amber);border-radius:var(--r);padding:12px 16px;margin-bottom:18px;max-width:520px"><b style="color:var(--amber)">AI explanations in fallback mode</b><span style="color:var(--text2);font-size:13px;margin-left:8px">No LLM API key configured — explanations use static heuristics.</span><button id="btn-show-llm-setup" class="s" style="margin-left:12px;padding:4px 10px;font-size:12px">Configure</button></div>
+<div id="llm-setup-card" class="card" style="display:none;max-width:520px;margin-bottom:18px;border-color:var(--amber)"><h4 style="margin:0 0 12px;color:var(--amber)">Configure LLM for AI Explanations</h4><label style="display:block;margin-bottom:8px;font-size:13px">API Key (OpenAI-compatible)
+<input id="llm-key-input" type="password" placeholder="sk-..." style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px"></label><label style="display:block;margin-bottom:12px;font-size:13px">Model
+<input id="llm-model-input" type="text" value="gpt-4o-mini" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px"></label><div style="display:flex;gap:8px;align-items:center"><button id="btn-save-llm" class="p">Save</button><button id="btn-cancel-llm" class="s">Cancel</button><span id="llm-key-msg" style="font-size:13px"></span></div><p style="color:var(--text2);font-size:12px;margin-top:10px">Set <code>EXPLAIN_LLM_API_KEY</code> env var for persistence across restarts.</p></div><div class="card" style="max-width:520px;margin-bottom:18px"><h4 style="margin:0 0 12px">Analyze a Record</h4><div style="display:flex;gap:8px"><input id="q-uuid" type="text" placeholder="Provenance record UUID" style="flex:1;padding:7px 10px;font-size:13px"><button id="btn-quality-analyze" class="p">Analyze</button></div>
+<div id="q-result" style="margin-top:14px"></div></div><div class="card" style="max-width:520px"><h4 style="margin:0 0 12px">Batch Analysis</h4><textarea id="q-batch" rows="4" placeholder="One UUID per line (max 100)" style="width:100%;padding:7px 10px;font-size:13px;resize:vertical;margin-bottom:8px"></textarea><button id="btn-quality-batch" class="p">Run Batch</button>
+<div id="q-batch-result" style="margin-top:14px"></div></div></div>
+<div id="t-scheduled-reports" class="view"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px"><div class="stitle">Scheduled Digests</div><button id="btn-new-digest" class="p" style="padding:6px 14px;font-size:12px">+ New Digest</button></div>
+<div id="digests-create" style="display:none;margin-bottom:18px"><div class="card" style="max-width:480px"><h4 style="margin:0 0 14px">Create Digest</h4><label style="display:block;margin-bottom:8px;font-size:13px">Name
+<input id="dig-name" type="text" placeholder="Weekly risk summary" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px"></label><label style="display:block;margin-bottom:8px;font-size:13px">Type
+<select id="dig-type" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px"><option value="usage">Usage</option><option value="risk_summary">Risk Summary</option><option value="team_activity">Team Activity</option></select></label><label style="display:block;margin-bottom:8px;font-size:13px">Frequency
+<select id="dig-freq" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label><label style="display:block;margin-bottom:14px;font-size:13px">Recipients (comma-separated emails)
+<input id="dig-recipients" type="text" placeholder="alice@example.com, bob@example.com" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px"></label><div style="display:flex;gap:8px"><button id="btn-create-digest" class="p">Create</button><button id="btn-cancel-digest" class="s">Cancel</button></div>
+<div id="dig-msg" style="margin-top:10px;font-size:13px"></div></div></div>
+<div id="digests-body" role="status" aria-live="polite"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div></div>
+<div id="t-sso" class="view"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px"><div class="stitle">SSO / OIDC Providers</div><button id="btn-add-sso" class="p" style="padding:6px 14px;font-size:12px">+ Add Provider</button></div>
+<div id="sso-create" style="display:none;margin-bottom:18px"><div class="card" style="max-width:480px"><h4 style="margin:0 0 14px">Add OIDC Provider</h4><label style="display:block;margin-bottom:8px;font-size:13px">Display Name
+<input id="sso-name" type="text" placeholder="Okta" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px"></label><label style="display:block;margin-bottom:8px;font-size:13px">Issuer URL
+<input id="sso-issuer" type="url" placeholder="https://your-domain.okta.com" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px"></label><label style="display:block;margin-bottom:8px;font-size:13px">Client ID
+<input id="sso-client-id" type="text" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px"></label><label style="display:block;margin-bottom:14px;font-size:13px">Client Secret
+<input id="sso-client-secret" type="password" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px"></label><div style="display:flex;gap:8px"><button id="btn-create-sso" class="p">Add Provider</button><button id="btn-cancel-sso" class="s">Cancel</button></div>
+<div id="sso-msg" style="margin-top:10px;font-size:13px"></div></div></div>
+<div id="sso-body" role="status" aria-live="polite"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div></div>
+<div id="t-routing" class="view"><div class="stitle" style="margin-bottom:4px">Model Routing</div><p style="color:var(--text2);font-size:13px;margin:0 0 20px">Automatically downgrade simple requests to cheaper models. Each provider keeps its own policy — changes take up to 60 seconds to reach the proxy.</p>
+<div id="routing-body"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div></div>
+<div id="t-workspace" class="view"><div class="stitle" style="margin-bottom:18px">Workspace</div>
+<div id="workspace-body"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div><div class="card" style="max-width:480px;margin-top:22px"><h4 style="margin:0 0 14px">Change Password</h4><label style="display:block;margin-bottom:10px;font-size:13px">Current Password
+<input id="pw-current" type="password" autocomplete="current-password" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px;box-sizing:border-box"></label><label style="display:block;margin-bottom:10px;font-size:13px">New Password
+<input id="pw-new" type="password" autocomplete="new-password" placeholder="min 8 chars, upper, lower, digit, symbol" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px;box-sizing:border-box"></label><label style="display:block;margin-bottom:14px;font-size:13px">Confirm New Password
+<input id="pw-confirm" type="password" autocomplete="new-password" style="display:block;margin-top:4px;width:100%;padding:7px 10px;font-size:13px;box-sizing:border-box"></label><button class="p" data-action="change-password">Update Password</button>
+<div id="pw-msg" style="margin-top:10px;font-size:13px" role="status" aria-live="polite"></div></div></div>
+<div id="t-retention" class="view"><div class="stitle" style="margin-bottom:4px">Retention &amp; Redaction</div><p style="color:var(--text2);font-size:13px;margin:0 0 20px">Automatically redact prompt contents and purge old provenance records on a per-workspace schedule. Admin only.</p>
+<div id="retention-body"><div class="loading"><div class="spin" aria-hidden="true"></div> Loading…</div></div></div></main></div></div>
+<div id="rec-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Provenance record detail"><div class="modal" tabindex="-1"><div class="modal-hdr"><h3>Provenance Record</h3><button class="modal-close" id="btn-modal-close" aria-label="Close record detail">×</button></div><div class="modal-body" id="modal-body"></div></div></div>
+<div id="connect-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Connect an Extension" style="display:none"><div class="modal" tabindex="-1" style="max-width:540px"><div class="modal-hdr"><h3>Connect VS Code Extension</h3><button class="modal-close" id="btn-connect-modal-close" aria-label="Close modal">×</button></div><div class="modal-body"><p style="font-size:13px;color:var(--text2);margin:0 0 16px">Generate a short-lived pairing code to link your VS Code / Cursor extension to this server in one click.</p><div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px"><div><label style="font-size:11px;font-weight:600;text-transform:uppercase;color:var(--text2);display:block;margin-bottom:4px">Client</label><select id="conn-client" style="width:100%;padding:6px 10px;font-size:12px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px"><option value="vscode-power">VS Code (Power Mode)</option><option value="vscode-base">VS Code (Base Mode — Ingest)</option></select></div><div><label style="font-size:11px;font-weight:600;text-transform:uppercase;color:var(--text2);display:block;margin-bottom:4px">Label (Optional)</label><input id="conn-label" type="text" placeholder="e.g. alice-macbook" style="width:100%;padding:6px 10px;font-size:12px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px"></div></div><button id="btn-conn-generate" class="p" style="padding:7px 16px;font-size:13px;margin-bottom:16px">Generate Connect Code</button>
+<div id="conn-result" style="display:none;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:16px;text-align:center"><div style="font-size:11px;text-transform:uppercase;letter-spacing:0.1em;color:var(--accent2);margin-bottom:6px">Your Pairing Code</div>
+<div id="conn-code-val" style="font-size:24px;font-weight:800;letter-spacing:2px;font-family:var(--mono);color:#fff;margin-bottom:8px">LL-XXXXX-XXXXX</div><div style="display:flex;justify-content:center;align-items:center;gap:8px;margin-bottom:12px"><span id="conn-timer" style="font-size:11px;color:var(--text2);background:var(--bg2);padding:2px 8px;border-radius:10px">⏱ Expires in 10:00</span><span id="conn-live-badge" class="badge active" style="font-size:11px;display:none"><span id="conn-live-dot" style="width:6px;height:6px;border-radius:50%;background:var(--accent2);display:inline-block"></span><span id="conn-live-text">Waiting for connection...</span></span></div><div style="display:flex;gap:8px;justify-content:center;margin-bottom:14px;flex-wrap:wrap"><button id="btn-conn-copy" class="s" style="padding:6px 12px;font-size:12px">Copy Code</button><a id="conn-deeplink" href="#" class="p" style="text-decoration:none;padding:6px 12px;font-size:12px;display:inline-flex;align-items:center;gap:4px">Open in VS Code</a></div><div style="text-align:left;background:var(--bg2);padding:10px;border-radius:6px;font-size:11px;color:var(--text2)"><div><b>CLI Snippet:</b></div><code id="conn-cli-snippet" style="display:block;margin-top:4px;word-break:break-all">export LINEAGELENS_BACKEND_URL=...</code></div></div></div></div></div>
 <script src="/static/chart.umd.min.js"></script>
 <script src="/static/dashboard.js"></script>
 <script>
@@ -896,11 +145,9 @@
   const liveDot = document.getElementById('conn-live-dot');
   const liveText = document.getElementById('conn-live-text');
   const cliSnippet = document.getElementById('conn-cli-snippet');
-
   let currentCode = '';
   let countdownInterval = null;
   let pollInterval = null;
-
   if (btnOpen) {
     btnOpen.addEventListener('click', () => {
       modal.style.display = 'flex';
@@ -909,7 +156,6 @@
       clearInterval(pollInterval);
     });
   }
-
   if (btnClose) {
     btnClose.addEventListener('click', () => {
       modal.style.display = 'none';
@@ -917,7 +163,6 @@
       clearInterval(pollInterval);
     });
   }
-
   modal.addEventListener('click', (e) => {
     if (e.target === modal) {
       modal.style.display = 'none';
@@ -925,7 +170,6 @@
       clearInterval(pollInterval);
     }
   });
-
   if (btnGen) {
     btnGen.addEventListener('click', async () => {
       const token = sessionStorage.getItem('ll_access');
@@ -935,10 +179,8 @@
       }
       const client = clientSelect.value;
       const label = labelInput.value.trim() || undefined;
-
       btnGen.disabled = true;
       btnGen.textContent = 'Generating...';
-
       try {
         const res = await fetch('/connect/codes', {
           method: 'POST',
@@ -950,21 +192,16 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || 'Failed to create code');
-
         currentCode = data.code;
         codeVal.textContent = data.code;
         resultBox.style.display = 'block';
-
         const origin = window.location.origin;
         deeplinkEl.href = `vscode://lineagelens.lineagelens/connect?code=${encodeURIComponent(data.code)}&server=${encodeURIComponent(origin)}`;
         cliSnippet.textContent = `export LINEAGELENS_BACKEND_URL=${origin}`;
-
         liveBadge.style.display = 'inline-flex';
         liveBadge.className = 'badge active';
         liveDot.style.background = 'var(--accent2)';
         liveText.textContent = 'Waiting for connection...';
-
-        // Countdown timer
         clearInterval(countdownInterval);
         let rem = 10 * 60;
         countdownInterval = setInterval(() => {
@@ -979,8 +216,6 @@
             timerEl.textContent = `⏱ Expires in ${m}:${s < 10 ? '0' : ''}${s}`;
           }
         }, 1000);
-
-        // Live polling every 3s
         clearInterval(pollInterval);
         pollInterval = setInterval(async () => {
           try {
@@ -1005,7 +240,6 @@
             }
           } catch {}
         }, 3000);
-
       } catch (err) {
         alert(err.message || 'Error generating connect code');
       } finally {
@@ -1014,7 +248,6 @@
       }
     });
   }
-
   if (btnCopy) {
     btnCopy.addEventListener('click', () => {
       if (!currentCode) return;
@@ -1025,5 +258,4 @@
   }
 })();
 </script>
-</body>
-</html>
+</body></html>
