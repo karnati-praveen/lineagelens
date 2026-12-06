@@ -16,7 +16,7 @@ from app.core.security import (
 from app.db.models import ProvenanceRecord
 from app.db.session import get_db_session
 from app.schemas.provenance import ProvenanceResponse
-from app.services.provenance_service import get_provenance_by_uuid, serialize_provenance_record
+from app.services.provenance_service import get_provenance_by_uuid, serialize_provenance_records
 
 
 router = APIRouter(tags=["provenance"])
@@ -53,8 +53,10 @@ async def list_provenance_records(
     )
     records = result.scalars().all()
 
+    serialized = await serialize_provenance_records(session, list(records))
+
     return {
-        "results": [serialize_provenance_record(r) for r in records],
+        "results": serialized,
         "total": total,
         "limit": limit,
         "offset": offset,
@@ -97,4 +99,5 @@ async def get_provenance_record(
     )
     await session.commit()
 
-    return ProvenanceResponse(uuid=str(record.uuid), record=serialize_provenance_record(record))
+    serialized = (await serialize_provenance_records(session, [record]))[0]
+    return ProvenanceResponse(uuid=str(record.uuid), record=serialized)

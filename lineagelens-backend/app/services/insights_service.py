@@ -9,6 +9,7 @@ from typing import Any
 
 from sqlalchemy import and_, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.core.model_names import normalize_model_name as _canonical_normalize_model_name
 from app.db.models import ProvenanceRecord, RecallCampaign, UserAccount
@@ -63,6 +64,7 @@ async def get_insights_dashboard_payload(
 
     statement = (
         select(ProvenanceRecord)
+        .options(defer(ProvenanceRecord.embedding_vector))
         .where(and_(*build_workspace_record_filters(search, workspace_id)))
         .order_by(desc(ProvenanceRecord.timestamp_iso))
         .limit(MAX_DASHBOARD_RECORDS + 1)

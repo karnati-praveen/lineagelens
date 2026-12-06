@@ -92,3 +92,40 @@ customer key on their behalf. That requires a live customer environment to
 integrate against and is not something a solo developer can build generically
 in advance — it is scoped as follow-up work for the first design partner who
 needs it, matching how PART 3 #26 (SQL graph fallback) was scoped.
+
+---
+
+## Per-record encryption
+
+### Design
+
+Every provenance record ingested through `ingest_provenance_event` gets its own
+random 256-bit AES-GCM data encryption key (`RecordEncryptionKey` in
+`record_keys`):
+
+- `prompt_messages`, `surrounding_context`, `context_snapshot`, and
+  `raw_model_response` are sealed at rest (`app.services.record_crypto.seal_fields`).
+- Plaintext duplicates inside `provenance_payload` (including
+  `prompt.fullMessages`, `prompt.messages`, `correlation.fullPromptMessages`,
+  `normalizedEvent.prompt.body`, `rawData.detectionPayload`, etc.) are scrubbed
+  prior to persistence via `scrub_provenance_payload`.
+- Authorized read endpoints (`/provenance`, `/provenance/{uuid}`, `/search`,
+  `/explain`, `/export/audit`, `/export/async`, `/bulk/export`,
+  `/trust/record/{uuid}`) perform a single batched key lookup via
+  `serialize_provenance_records` / `reveal_records` and decrypt in memory.
+- Deleting the `RecordEncryptionKey` row (crypto-shredding via redaction/deletion
+  lifecycle) permanently renders sealed fields unrecoverable; reads return `None`
+  for those fields instead of leaking ciphertext.
+
+### Search and recall trade-off
+
+- Because prompt/context/response columns hold only ciphertext at rest, `POST /search`
+  keyword search intentionally matches only plaintext columns (`file_path`,
+  `model_name`, `inserted_code`) and does **not** decrypt or scan prompts.
+- `agentTool` is retained as a short plaintext label in `provenance_payload`
+  so `agentTool` search filters continue to work without decrypting
+  `context_snapshot` (with a fallback to `context_snapshot["agentTool"]` for
+  legacy unencrypted rows).
+- `POST /recall` `promptPatternRegex` narrows candidates in SQL first (bounded by
+  `limit=1000`) and decrypts only that candidate set in memory via a batched
+  `reveal_records` lookup.

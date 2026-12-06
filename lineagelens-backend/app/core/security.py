@@ -14,7 +14,7 @@ from fastapi import Depends, HTTPException, Request, WebSocket, status
 from fastapi.security import OAuth2PasswordBearer
 import jwt
 from jwt import ExpiredSignatureError, PyJWTError as JWTError
-from sqlalchemy import Text, cast, exists, literal, or_, select
+from sqlalchemy import Text, cast, exists, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
@@ -631,14 +631,20 @@ def build_record_visibility_clause(
     is_admin: bool,
 ):
     from app.db.models import ResourcePermission
+    from app.db.sql_helpers import dashless
 
     if is_admin:
         return literal(True)
 
+    # Strip dashes from both sides: ProvenanceRecord.uuid is stored dashless
+    # on SQLite (Uuid) while ResourcePermission.record_uuid is dashed text.
+    rec_key = func.replace(cast(record_uuid_column, Text), "-", "")
+    perm_key = dashless(ResourcePermission.record_uuid)
+
     user_permission_exists = exists(
         select(ResourcePermission.id).where(
             ResourcePermission.workspace_id == workspace_id,
-            ResourcePermission.record_uuid == cast(record_uuid_column, Text),
+            perm_key == rec_key,
             ResourcePermission.user_id == user_id,
             ResourcePermission.can_view.is_(True),
         )
@@ -646,7 +652,7 @@ def build_record_visibility_clause(
     any_permission_exists = exists(
         select(ResourcePermission.id).where(
             ResourcePermission.workspace_id == workspace_id,
-            ResourcePermission.record_uuid == cast(record_uuid_column, Text),
+            perm_key == rec_key,
         )
     )
     return or_(user_permission_exists, ~any_permission_exists)

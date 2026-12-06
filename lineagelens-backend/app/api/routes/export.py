@@ -28,7 +28,7 @@ from app.db.session import get_db_session
 from app.schemas.agent_trace import SCHEMA_VERSION
 from app.services.agent_trace_service import record_to_agent_trace
 from app.services.export_service import cleanup_old_jobs, deserialize_job, new_job, run_export_job, serialize_job
-from app.services.provenance_service import build_workspace_record_filters, serialize_provenance_record
+from app.services.provenance_service import build_workspace_record_filters, serialize_provenance_records
 from app.schemas.provenance import SearchRequest
 
 
@@ -119,7 +119,7 @@ def _build_audit_csv_row(r: dict) -> list:
         _safe_csv_value(_pick(source, "toolName")),
         _safe_csv_value(_pick(source, "adapterName")),
         _safe_csv_value(str(diff_block.get("netAddedLines") or r.get("netAddedLines") or "")),
-        _safe_csv_value(_prompt_summary(r.get("promptMessages"))),
+        _safe_csv_value(_prompt_summary(r.get("promptMessages") or (r.get("prompt") or {}).get("fullMessages"))),
         _safe_csv_value(str(r.get("insertedCode") or "")[:300]),
         _safe_csv_value(risk_level),
         _safe_csv_value(_pick(capture_block, "promptStatus")),
@@ -172,8 +172,8 @@ async def export_audit_report(
     )
 
     result = await session.execute(stmt)
-    rows = result.scalars().all()
-    records = [serialize_provenance_record(row) for row in rows]
+    rows = list(result.scalars().all())
+    records = await serialize_provenance_records(session, rows)
 
     if developer:
         records = _filter_records_by_developer(records, developer)
@@ -288,7 +288,7 @@ async def start_async_export(
         .order_by(ProvenanceRecord.timestamp_iso.desc())
         .limit(payload.limit)
     )
-    records = [serialize_provenance_record(r) for r in result.scalars().all()]
+    records = await serialize_provenance_records(session, list(result.scalars().all()))
 
     kv_store = request.app.state.kv_store
 

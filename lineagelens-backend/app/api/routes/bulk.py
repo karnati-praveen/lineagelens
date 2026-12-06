@@ -24,7 +24,7 @@ from app.core.security import (
 )
 from app.db.models import ProvenanceRecord, ProvenanceTag
 from app.db.session import get_db_session
-from app.services.provenance_service import serialize_provenance_record
+from app.services.provenance_service import serialize_provenance_records
 
 router = APIRouter(tags=["bulk"])
 logger = logging.getLogger(__name__)
@@ -204,7 +204,7 @@ async def bulk_export(
         )
 
     records = await _fetch_records(session, payload.uuids, auth.workspace_id, [access_clause])
-    serialized = [serialize_provenance_record(r) for r in records]
+    serialized = await serialize_provenance_records(session, list(records))
 
     if fmt == "json":
         return JSONResponse(content={"results": serialized, "count": len(serialized)})

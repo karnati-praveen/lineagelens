@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import Text, and_, case, cast, func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import log_audit_event
@@ -18,8 +18,9 @@ from app.core.security import (
 )
 from app.db.models import ProvenanceRecord, ProvenanceTag
 from app.db.session import get_db_session
+from app.db.sql_helpers import dashless, uuid_key
 from app.schemas.provenance import SearchRequest, SearchResponse, SearchResultItem
-from app.services.provenance_service import search_provenance_records, serialize_provenance_record
+from app.services.provenance_service import search_provenance_records, serialize_provenance_records
 from app.services.risk_service import RISK_LEVEL_FLOORS
 
 
@@ -69,9 +70,13 @@ async def search_provenance(
         access_filters=[access_clause],
     )
 
+    serialized_records = await serialize_provenance_records(
+        session,
+        [record for record, _ in rows],
+        scores=[score for _, score in rows],
+    )
     items: list[SearchResultItem] = []
-    for record, score in rows:
-        serialized = serialize_provenance_record(record, score=score)
+    for (record, score), serialized in zip(rows, serialized_records):
         timestamp_iso = serialized.get("timestampIso") or record.timestamp_iso.isoformat()
         file_path = serialized.get("filePath") or record.file_path
         model_name = serialized.get("modelName") or record.model_name
@@ -188,8 +193,7 @@ async def get_search_facets(
         .join(
             ProvenanceRecord,
             and_(
-                func.replace(cast(ProvenanceRecord.uuid, Text), "-", "")
-                == func.replace(ProvenanceTag.record_uuid, "-", ""),
+                uuid_key(ProvenanceRecord.uuid) == dashless(ProvenanceTag.record_uuid),
                 ws,
             ),
         )
