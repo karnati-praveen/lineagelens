@@ -226,10 +226,10 @@ describe('Bug-history property tests', () => {
           const block = insertedBlock(before, after);
           expect(block).not.toBeNull();
           // Note: if inserted starts/ends with lines matching prefix/suffix, greedy prefix/suffix
-          // scanning shifts the window while preserving the exact inserted line count!
+          // scanning shifts the window rightward while preserving the exact inserted line count!
           expect(block!.text.split('\n')).toHaveLength(inserted.length);
           expect(block!.startLine).toBeGreaterThanOrEqual(0);
-          expect(block!.startLine).toBeLessThanOrEqual(prefix.length);
+          expect(block!.startLine).toBeLessThanOrEqual(prefix.length + suffix.length);
           expect(insertedBlock(after, after)).toBeNull();
         },
       ),
