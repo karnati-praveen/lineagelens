@@ -1,26 +1,56 @@
+/**
+ * Per-file AI timeline — a chronological view of every capture recorded for the
+ * active file, with each block's current lineage and review state. Lighter than
+ * a full semantic diff; answers "how did AI code get into this file, and what
+ * happened to it since?"
+ */
+
 import * as vscode from 'vscode';
 import { CaptureRecord, CaptureStore, LineageState } from '../store';
 import { locateCapture } from '../evidence/rangeBinding';
 import { sourceLabel, reviewLabel } from './labels';
 import { getNonce, escapeHtml as esc, buildWebviewCsp } from '../webviewUtils';
-interface TimelineItem {record: CaptureRecord; lineage: LineageState;}
-function lineageLabel(state: LineageState): string {switch (state) {case 'original': return 'unchanged since capture'; case 'modified': return 'modified since capture'; case 'moved': return 'moved since capture'; case 'deleted': return 'removed from file'; default: return 'position unknown';}}
+
+interface TimelineItem {
+  record: CaptureRecord;
+  lineage: LineageState;
+}
+
+function lineageLabel(state: LineageState): string {
+  switch (state) {
+    case 'original': return 'unchanged since capture';
+    case 'modified': return 'modified since capture';
+    case 'moved': return 'moved since capture';
+    case 'deleted': return 'removed from file';
+    default: return 'position unknown';
+  }
+}
+
+/** Open (or reveal) the AI timeline webview for the active editor's file. */
 export function openFileTimeline(store: CaptureStore, context: vscode.ExtensionContext): void {
   const editor = vscode.window.activeTextEditor;
-  if (!editor) {vscode.window.showWarningMessage('LineageLens: open a file to see its AI timeline.'); return;}
+  if (!editor) {
+    vscode.window.showWarningMessage('LineageLens: open a file to see its AI timeline.');
+    return;
+  }
+
   const filePath = editor.document.uri.fsPath;
   const normFile = process.platform === 'win32' ? filePath.toLowerCase() : filePath;
   const text = editor.document.getText();
   const fileName = filePath.split(/[\\/]/).filter(Boolean).pop() || filePath;
+
   const items: TimelineItem[] = store
     .getAll()
     .filter((r) => (process.platform === 'win32' ? r.filePath.toLowerCase() : r.filePath) === normFile)
     .map((r) => ({ record: r, lineage: locateCapture(text, r).lineageState }))
+    // Oldest first — read the file's AI history top-to-bottom.
     .sort((a, b) => a.record.timestamp.localeCompare(b.record.timestamp));
+
   if (items.length === 0) {
     vscode.window.showInformationMessage(`LineageLens: no AI captures recorded for ${fileName}.`);
     return;
   }
+
   const panel = vscode.window.createWebviewPanel(
     'lineagelens.timeline',
     `AI Timeline: ${fileName}`,
@@ -28,15 +58,28 @@ export function openFileTimeline(store: CaptureStore, context: vscode.ExtensionC
     { enableScripts: true },
   );
   panel.webview.html = timelineHtml(panel.webview, fileName, items);
-  panel.webview.onDidReceiveMessage((msg: { type: string; id?: string }) => {if (msg.type === 'open' && msg.id) {vscode.commands.executeCommand('lineagelens.openCapture', msg.id);}}, undefined, context.subscriptions,);
+
+  panel.webview.onDidReceiveMessage(
+    (msg: { type: string; id?: string }) => {
+      if (msg.type === 'open' && msg.id) {
+        vscode.commands.executeCommand('lineagelens.openCapture', msg.id);
+      }
+    },
+    undefined,
+    context.subscriptions,
+  );
 }
+
 function timelineHtml(webview: vscode.Webview, fileName: string, items: TimelineItem[]): string {
   const nonce = getNonce();
   const csp = buildWebviewCsp(webview, nonce);
+
   const rows = items
     .map((it) => {
       const r = it.record;
-      const when = (() => {try { return new Date(r.timestamp).toLocaleString(); } catch { return r.timestamp; }})();
+      const when = (() => {
+        try { return new Date(r.timestamp).toLocaleString(); } catch { return r.timestamp; }
+      })();
       const drift = it.lineage === 'modified' || it.lineage === 'moved' || it.lineage === 'deleted';
       return `<li class="item ${drift ? 'drift' : ''}" data-id="${esc(r.id)}">
         <div class="dot"></div>
@@ -50,6 +93,7 @@ function timelineHtml(webview: vscode.Webview, fileName: string, items: Timeline
       </li>`;
     })
     .join('');
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -87,7 +131,14 @@ function timelineHtml(webview: vscode.Webview, fileName: string, items: Timeline
   <div class="sub">${items.length} capture${items.length === 1 ? '' : 's'} recorded for this file · click any entry for its receipt</div>
   <ul>${rows}</ul>
   <script nonce="${nonce}">
-    (function () {const vscode = acquireVsCodeApi(); document.querySelectorAll('.item').forEach(function (el) {el.addEventListener('click', function () {vscode.postMessage({ type: 'open', id: el.getAttribute('data-id') });});});})();
+    (function () {
+      const vscode = acquireVsCodeApi();
+      document.querySelectorAll('.item').forEach(function (el) {
+        el.addEventListener('click', function () {
+          vscode.postMessage({ type: 'open', id: el.getAttribute('data-id') });
+        });
+      });
+    })();
   </script>
 </body>
 </html>`;

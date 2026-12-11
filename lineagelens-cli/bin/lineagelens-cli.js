@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+
 const { Command } = require('commander');
 const { start } = require('../src/commands/lineagelens-cli-start');
 const { stop } = require('../src/commands/lineagelens-cli-stop');
@@ -20,13 +21,23 @@ const { findGitContext, markCommitReviewed } = require('../src/git/lineagelens-c
 const { setJsonMode, isJsonMode, out, err } = require('../src/utils/lineagelens-cli-output');
 const { getActiveMode } = require('../src/utils/lineagelens-cli-config');
 const pkg = require('../package.json');
+
 const VALID_MODES = ['plus', 'max'];
+
 function assertMode(mode) {
   if (!VALID_MODES.includes(mode)) {
     console.error(`Invalid mode "${mode}". Choose: ${VALID_MODES.join(', ')}`);
     process.exit(1);
   }
 }
+
+/**
+ * Resolve mode: use explicitly provided value, or fall back to persisted active mode.
+ * Exits with error if neither is available.
+ * @param {string|undefined} provided - mode from CLI option
+ * @param {string} [fallback] - default fallback if no active mode is saved
+ * @returns {string}
+ */
 function resolveMode(provided, fallback) {
   if (provided) return provided;
   const active = getActiveMode();
@@ -43,65 +54,118 @@ function resolveMode(provided, fallback) {
   console.error('No mode specified and no active mode is saved. Use --mode plus or --mode max.');
   process.exit(1);
 }
+
 const program = new Command();
+
 program
   .name('lineagelens')
   .description('Manage LineageLens Plus and Max backends')
   .version(pkg.version)
   .option('--json', 'Output results as JSON', false)
   .option('-y, --yes', 'Non-interactive mode: answer all prompts with defaults', false)
-  .hook('preAction', (thisCommand) => {const opts = thisCommand.opts(); setJsonMode(!!opts.json);});
+  .hook('preAction', (thisCommand) => {
+    const opts = thisCommand.opts();
+    setJsonMode(!!opts.json);
+  });
+
 program
   .command('start')
   .description('Start the LineageLens backend')
   .option('-m, --mode <mode>', 'Backend mode: plus | max')
-  .action(async (opts) => {const globalOpts = program.opts(); const mode = resolveMode(opts.mode, 'plus'); assertMode(mode); await start(mode, { nonInteractive: !!globalOpts.yes });});
+  .action(async (opts) => {
+    const globalOpts = program.opts();
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    await start(mode, { nonInteractive: !!globalOpts.yes });
+  });
+
 program
   .command('stop')
   .description('Stop the LineageLens backend')
   .option('-m, --mode <mode>', 'Backend mode: plus | max')
   .option('-v, --volumes', 'Also remove persistent volumes (wipes data)', false)
   .option('--confirm-wipe', 'Required when using --volumes: confirms permanent data deletion', false)
-  .action((opts) => {const mode = resolveMode(opts.mode, 'plus'); assertMode(mode); stop(mode, opts);});
+  .action((opts) => {
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    stop(mode, opts);
+  });
+
 program
   .command('status')
   .description('Show running container status for all configured modes')
   .option('-m, --mode <mode>', 'Limit to a specific mode: plus | max')
-  .action((opts) => {if (opts.mode) assertMode(opts.mode); status(opts);});
+  .action((opts) => {
+    if (opts.mode) assertMode(opts.mode);
+    status(opts);
+  });
+
 program
   .command('logs')
   .description('Tail logs from a running backend')
   .option('-m, --mode <mode>', 'Backend mode: plus | max')
   .option('-s, --service <service>', 'Filter to one service: backend | proxy | postgres | neo4j')
   .option('-n, --tail <lines>', 'Number of lines to show from the end', '100')
-  .action((opts) => {const mode = resolveMode(opts.mode, 'plus'); assertMode(mode); opts.mode = mode; logs(opts);});
+  .action((opts) => {
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    opts.mode = mode;
+    logs(opts);
+  });
+
 program
   .command('restart')
   .description('Stop then start the LineageLens backend (data preserved)')
   .option('-m, --mode <mode>', 'Backend mode: plus | max')
-  .action(async (opts) => {const mode = resolveMode(opts.mode, 'plus'); assertMode(mode); await restart(mode, opts);});
+  .action(async (opts) => {
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    await restart(mode, opts);
+  });
+
 program
   .command('update')
   .description('Pull latest images and recreate containers (data preserved)')
   .option('-m, --mode <mode>', 'Backend mode: plus | max')
-  .action(async (opts) => {const mode = resolveMode(opts.mode, 'plus'); assertMode(mode); await update(mode);});
+  .action(async (opts) => {
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    await update(mode);
+  });
+
 program
   .command('backup')
   .description('Dump the Postgres database to a local file')
   .option('-m, --mode <mode>', 'Backend mode: plus | max')
   .option('-o, --output <file>', 'Output file path (default: lineagelens-backup-<mode>-<timestamp>.dump)')
-  .action((opts) => {const mode = resolveMode(opts.mode, 'plus'); assertMode(mode); backup(mode, opts);});
+  .action((opts) => {
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    backup(mode, opts);
+  });
+
 program
   .command('upgrade')
   .description('Safely upgrade: backup DB, pull new images, force-recreate containers, health check')
   .option('-m, --mode <mode>', 'Backend mode: plus | max')
-  .action(async (opts) => {const globalOpts = program.opts(); const mode = resolveMode(opts.mode, 'plus'); assertMode(mode); await upgrade(mode, { nonInteractive: !!globalOpts.yes });});
+  .action(async (opts) => {
+    const globalOpts = program.opts();
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    await upgrade(mode, { nonInteractive: !!globalOpts.yes });
+  });
+
 program
   .command('rollback')
   .description('Restore database from a dump file: stop backend, pg_restore, restart, health check')
   .option('-m, --mode <mode>', 'Backend mode: plus | max')
   .option('-f, --file <file>', 'Path to the .dump file to restore from')
-  .action(async (opts) => {const mode = resolveMode(opts.mode, 'plus'); assertMode(mode); await rollback(mode, opts);});
+  .action(async (opts) => {
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    await rollback(mode, opts);
+  });
+
 program
   .command('blame <file>')
   .description('Per-line AI attribution for a file — git blame, but it tells you which AI')
@@ -114,7 +178,10 @@ program
   .option('--stats', 'Print only the summary, not the annotated file', false)
   .option('--min-confidence <n>', 'Ignore records below this confidence (0–1)', parseFloat)
   .option('--no-color', 'Disable ANSI colors')
-  .action(async (file, opts) => {await blame(file, opts);});
+  .action(async (file, opts) => {
+    await blame(file, opts);
+  });
+
 program
   .command('report [dir]')
   .description('Repo-wide AI attribution report — how much of this codebase did AI write?')
@@ -128,7 +195,10 @@ program
   .option('--top <n>', 'Show at most n files in the table', '25')
   .option('--min-confidence <n>', 'Ignore records below this confidence (0–1)', parseFloat)
   .option('--no-color', 'Disable ANSI colors')
-  .action(async (dir, opts) => {await report(dir, opts);});
+  .action(async (dir, opts) => {
+    await report(dir, opts);
+  });
+
 program
   .command('init')
   .description('Detect AI agents, wire hooks into git notes, and add the PR review GitHub Action')
@@ -137,7 +207,10 @@ program
   .option('--no-action', 'Skip creating .github/workflows/lineagelens-pr-review.yml')
   .option('--no-git', 'Skip installing git post-commit hook and notes fetch config')
   .option('--dry-run', 'Show what would be configured without writing files', false)
-  .action(async (opts) => {await initCmd(opts);});
+  .action(async (opts) => {
+    await initCmd(opts);
+  });
+
 program
   .command('hook')
   .description('Record AI edits from Claude Code, Codex CLI, or Gemini CLI hooks into git notes')
@@ -149,7 +222,10 @@ program
   .option('--model <name>', 'Model name for manual hook capture')
   .option('--payload <json>', 'Explicit JSON hook payload instead of stdin')
   .option('--strict', 'Exit non-zero on invalid JSON payload', false)
-  .action(async (opts) => {await hookCmd(opts);});
+  .action(async (opts) => {
+    await hookCmd(opts);
+  });
+
 program
   .command('pr-review')
   .description('Report AI-generated and unreviewed AI lines in a PR from git notes')
@@ -162,14 +238,20 @@ program
   .option('--reviewed', 'Treat all AI lines in this PR as human-reviewed', false)
   .option('--fail-on-unreviewed', 'Exit with code 1 if any AI lines are unreviewed', false)
   .option('--fail-on-high-risk', 'Exit with code 1 if unreviewed AI lines trigger high-risk rules', false)
-  .action(async (opts) => {await prReviewCmd(opts);});
+  .action(async (opts) => {
+    await prReviewCmd(opts);
+  });
+
 program
   .command('mark-reviewed [commit]')
   .description('Mark AI Agent Trace notes on a commit (default HEAD) as human-reviewed')
   .option('--reviewer <name>', 'Reviewer identity', process.env.USER || process.env.USERNAME || 'human')
   .action((commit, opts) => {
     const ctx = findGitContext(process.cwd());
-    if (!ctx) {err('Not inside a git repository.'); process.exit(1);}
+    if (!ctx) {
+      err('Not inside a git repository.');
+      process.exit(1);
+    }
     const sha = commit || 'HEAD';
     const count = markCommitReviewed(ctx.repoRoot, sha, opts.reviewer);
     if (isJsonMode()) {
@@ -178,8 +260,12 @@ program
       out(`Marked ${count} Agent Trace note(s) on ${sha} as reviewed by ${opts.reviewer}.`);
     }
   });
+
 program
   .command('config')
   .description('Print the current LineageLens CLI config (~/.lineagelens/config.json)')
-  .action(() => {configCmd();});
+  .action(() => {
+    configCmd();
+  });
+
 program.parse(process.argv);

@@ -2,6 +2,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { classifyInstructionFiles, scanInstructionFiles } from '../risk/instructionScan';
+
+// ── classifyInstructionFiles (pure) ───────────────────────────────────────────
+
 test('classifies known instruction files by tool', () => {
   const out = classifyInstructionFiles([
     '/repo/.cursorrules',
@@ -23,8 +26,19 @@ test('classifies known instruction files by tool', () => {
   expect(byPath['/repo/.cursor/rules/style.md']).toBe('Cursor');
   expect(byPath['/repo/src/app.ts']).toBeUndefined();
 });
-test('handles Windows-style backslash paths', () => {const out = classifyInstructionFiles(['C:\\repo\\.github\\copilot-instructions.md']); expect(out).toHaveLength(1); expect(out[0].tool).toBe('GitHub Copilot');});
-test('returns nothing for a project with no instruction files', () => {expect(classifyInstructionFiles(['/repo/index.ts', '/repo/README.md'])).toEqual([]);});
+
+test('handles Windows-style backslash paths', () => {
+  const out = classifyInstructionFiles(['C:\\repo\\.github\\copilot-instructions.md']);
+  expect(out).toHaveLength(1);
+  expect(out[0].tool).toBe('GitHub Copilot');
+});
+
+test('returns nothing for a project with no instruction files', () => {
+  expect(classifyInstructionFiles(['/repo/index.ts', '/repo/README.md'])).toEqual([]);
+});
+
+// ── scanInstructionFiles (fs) ─────────────────────────────────────────────────
+
 test('scans a workspace root for instruction files', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'll-instr-'));
   try {
@@ -34,6 +48,7 @@ test('scans a workspace root for instruction files', () => {
     fs.writeFileSync(path.join(root, '.github', 'copilot-instructions.md'), '# rules');
     fs.mkdirSync(path.join(root, '.cursor', 'rules'), { recursive: true });
     fs.writeFileSync(path.join(root, '.cursor', 'rules', 'style.md'), 'tabs');
+
     const found = scanInstructionFiles(root);
     const tools = found.map((f) => f.tool).sort();
     expect(tools).toEqual(['AI agents', 'Cursor', 'Cursor', 'GitHub Copilot']);
@@ -41,4 +56,13 @@ test('scans a workspace root for instruction files', () => {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
-test('scanning a root with no instruction files returns an empty list', () => {const root = fs.mkdtempSync(path.join(os.tmpdir(), 'll-instr-')); try {fs.writeFileSync(path.join(root, 'index.ts'), 'export {}'); expect(scanInstructionFiles(root)).toEqual([]);} finally {fs.rmSync(root, { recursive: true, force: true });}});
+
+test('scanning a root with no instruction files returns an empty list', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'll-instr-'));
+  try {
+    fs.writeFileSync(path.join(root, 'index.ts'), 'export {}');
+    expect(scanInstructionFiles(root)).toEqual([]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

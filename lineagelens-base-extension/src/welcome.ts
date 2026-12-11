@@ -1,6 +1,18 @@
+/**
+ * Welcome / getting-started webview.
+ *
+ * A single, polished panel that showcases every Base feature and explains how to
+ * move from Easy Mode (local file-level capture) to Power Mode (full prompt +
+ * model lineage via the LineageLens proxy). Opened on first run and via the
+ * `LineageLens: Open Welcome` command.
+ */
+
 import * as vscode from 'vscode';
 import { getNonce, buildWebviewCsp } from './webviewUtils';
+
 const PROXY_DOCS_URL = 'https://github.com/karnati-praveen/lineagelens#proxy';
+
+// Commands the welcome page may invoke (allowlisted — never an arbitrary id).
 const WELCOME_COMMANDS = new Set<string>([
   'lineagelens.captures.focus',
   'lineagelens.searchCaptures',
@@ -15,22 +27,58 @@ const WELCOME_COMMANDS = new Set<string>([
   'lineagelensBase.connectToServer',
   'lineagelensBase.disconnectServer',
 ]);
+
 let welcomePanel: vscode.WebviewPanel | undefined;
-export interface WelcomeTour {captured: boolean; reviewed: boolean; verified: boolean;}
+
+/** Live tour state, derived from the store + a persisted flag — no extra tracking. */
+export interface WelcomeTour {
+  captured: boolean;
+  reviewed: boolean;
+  verified: boolean;
+}
+
+/** Open (or reveal) the welcome panel. Pass the store so the tour reflects reality. */
 export function openWelcomePanel(context: vscode.ExtensionContext, store?: { getAll(): { reviewState?: string }[] }): void {
-  if (welcomePanel) {welcomePanel.reveal(vscode.ViewColumn.One); return;}
+  if (welcomePanel) {
+    welcomePanel.reveal(vscode.ViewColumn.One);
+    return;
+  }
   const records = store?.getAll() ?? [];
-  const tour: WelcomeTour = {captured: records.length > 0, reviewed: records.some(r => (r.reviewState ?? 'unreviewed') !== 'unreviewed'), verified: context.globalState.get<boolean>('lineagelens.tour.verified') ?? false,};
-  welcomePanel = vscode.window.createWebviewPanel('lineagelens.welcome', 'Welcome to LineageLens', vscode.ViewColumn.One, { enableScripts: true, retainContextWhenHidden: true },);
+  const tour: WelcomeTour = {
+    captured: records.length > 0,
+    reviewed: records.some(r => (r.reviewState ?? 'unreviewed') !== 'unreviewed'),
+    verified: context.globalState.get<boolean>('lineagelens.tour.verified') ?? false,
+  };
+  welcomePanel = vscode.window.createWebviewPanel(
+    'lineagelens.welcome',
+    'Welcome to LineageLens',
+    vscode.ViewColumn.One,
+    { enableScripts: true, retainContextWhenHidden: true },
+  );
   welcomePanel.webview.html = renderHtml(welcomePanel.webview, tour);
   welcomePanel.onDidDispose(() => { welcomePanel = undefined; });
+
   welcomePanel.webview.onDidReceiveMessage((msg: { type: string; command?: string }) => {
-    switch (msg.type) {case 'cmd': if (msg.command && WELCOME_COMMANDS.has(msg.command)) {vscode.commands.executeCommand(msg.command);} break; case 'settings': vscode.commands.executeCommand('workbench.action.openSettings', 'lineagelensBase'); break; case 'docs': vscode.env.openExternal(vscode.Uri.parse(PROXY_DOCS_URL)); break;}
+    switch (msg.type) {
+      case 'cmd':
+        if (msg.command && WELCOME_COMMANDS.has(msg.command)) {
+          vscode.commands.executeCommand(msg.command);
+        }
+        break;
+      case 'settings':
+        vscode.commands.executeCommand('workbench.action.openSettings', 'lineagelensBase');
+        break;
+      case 'docs':
+        vscode.env.openExternal(vscode.Uri.parse(PROXY_DOCS_URL));
+        break;
+    }
   }, undefined, context.subscriptions);
 }
+
 function renderHtml(webview: vscode.Webview, tour: WelcomeTour = { captured: false, reviewed: false, verified: false }): string {
   const nonce = getNonce();
   const csp = buildWebviewCsp(webview, nonce);
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -41,8 +89,14 @@ function renderHtml(webview: vscode.Webview, tour: WelcomeTour = { captured: fal
 <style>
   :root { --accent: #7c8cff; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {font-family: var(--vscode-font-family); color: #FFFFFF; background: #0A0A0A; line-height: 1.5; padding: 0 0 60px; min-height: 100vh;}
+  body {
+    font-family: var(--vscode-font-family); color: #FFFFFF;
+    background: #0A0A0A;
+    line-height: 1.5; padding: 0 0 60px;
+    min-height: 100vh;
+  }
   .wrap { max-width: 860px; margin: 0 auto; padding: 0 32px; }
+
   /* Hero */
   .hero { text-align: center; padding: 64px 24px 32px; }
   .logo { font-size: 40px; }
@@ -50,28 +104,54 @@ function renderHtml(webview: vscode.Webview, tour: WelcomeTour = { captured: fal
   .hero .tag { font-size: 14px; color: #A1A1A1; max-width: 560px; margin: 0 auto; }
   .hero .sub { font-size: 12.5px; color: #A1A1A1; margin-top: 10px; }
   .cta { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 22px; }
-  .btn {display: inline-flex; align-items: center; gap: 6px; cursor: pointer; border: none; border-radius: 8px; padding: 10px 18px; font-size: 13px; font-weight: 600; font-family: inherit; color: #000000; background: #FFFFFF; transition: background .15s ease;}
+
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+    border: none; border-radius: 8px;
+    padding: 10px 18px; font-size: 13px; font-weight: 600; font-family: inherit;
+    color: #000000; background: #FFFFFF;
+    transition: background .15s ease;
+  }
   .btn:hover { background: #E8E8E8; }
-  .btn.sec {background: transparent; color: #FFFFFF; border: 1px solid rgba(255,255,255,.16);}
+  .btn.sec {
+    background: transparent; color: #FFFFFF;
+    border: 1px solid rgba(255,255,255,.16);
+  }
   .btn.sec:hover { background: transparent; border-color: rgba(255,255,255,.32); }
   .btn.sm { padding: 5px 10px; font-size: 11.5px; border-radius: 6px; }
+
   /* 60-second tour — one quiet checklist, checks reflect live state. */
-  .tour {max-width: 560px; margin: 26px auto 0; text-align: left; border: 1px solid rgba(255,255,255,.08); border-radius: 12px; background: rgba(255,255,255,.03); padding: 16px 18px;}
+  .tour {
+    max-width: 560px; margin: 26px auto 0; text-align: left;
+    border: 1px solid rgba(255,255,255,.08); border-radius: 12px;
+    background: rgba(255,255,255,.03); padding: 16px 18px;
+  }
   .tour h2 { font-size: 13px; margin: 0 0 10px; }
   .tour ol { list-style: none; }
   .tour li { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: #A1A1A1; padding: 7px 0; border-top: 1px solid rgba(255,255,255,.06); }
   .tour li:first-child { border-top: none; }
-  .tour .box {flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1px solid rgba(255,255,255,.24); display: flex; align-items: center; justify-content: center; font-size: 12px; color: #000000;}
+  .tour .box {
+    flex: none; width: 20px; height: 20px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.24);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; color: #000000;
+  }
   .tour li.done .box { background: #FFFFFF; border-color: #FFFFFF; }
   .tour li.done span.t { color: #FFFFFF; text-decoration: line-through; text-decoration-color: rgba(255,255,255,.4); }
   .tour li .sp { flex: 1; }
   .tour.done-all { border-color: rgba(255,255,255,.2); }
+
   h2 { font-size: 18px; font-weight: 700; margin: 36px 0 4px; color: #FFFFFF; }
   h2 .em { color: #FFFFFF; }
   .lead { font-size: 12.5px; color: #A1A1A1; margin-bottom: 14px; }
+
   /* Feature grid */
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
-  .card {border: 1px solid rgba(255,255,255,.08); border-radius: 12px; padding: 16px; background: rgba(255,255,255,.03); transition: border-color .15s ease;}
+  .card {
+    border: 1px solid rgba(255,255,255,.08); border-radius: 12px;
+    padding: 16px; background: rgba(255,255,255,.03);
+    transition: border-color .15s ease;
+  }
   .card:hover { border-color: rgba(255,255,255,.16); }
   .card .ico { font-size: 18px; }
   .card h3 { font-size: 13.5px; font-weight: 700; margin: 8px 0 6px; color: #FFFFFF; }
@@ -79,10 +159,15 @@ function renderHtml(webview: vscode.Webview, tour: WelcomeTour = { captured: fal
   .card ul { margin: 8px 0 10px 16px; font-size: 12px; color: #A1A1A1; }
   .card li { margin-bottom: 3px; }
   .card .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+
   /* Mode section */
   .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   @media (max-width: 620px) { .modes { grid-template-columns: 1fr; } }
-  .mode {border: 1px solid rgba(255,255,255,.08); border-radius: 12px; padding: 18px; background: rgba(255,255,255,.03); transition: border-color .15s ease;}
+  .mode {
+    border: 1px solid rgba(255,255,255,.08); border-radius: 12px; padding: 18px;
+    background: rgba(255,255,255,.03);
+    transition: border-color .15s ease;
+  }
   .mode:hover { border-color: rgba(255,255,255,.16); }
   .mode.easy { border-color: rgba(255,255,255,.08); }
   .mode.power { border-color: rgba(255,255,255,.14); background: rgba(255,255,255,.04); }
@@ -93,11 +178,23 @@ function renderHtml(webview: vscode.Webview, tour: WelcomeTour = { captured: fal
   .mode p { font-size: 12px; color: #A1A1A1; }
   .mode ul { margin: 8px 0 0 16px; font-size: 12px; color: #A1A1A1; }
   .mode li { margin-bottom: 4px; }
+
   .steps { counter-reset: step; margin: 14px 0 0; list-style: none; }
-  .steps li {position: relative; padding: 6px 0 6px 34px; font-size: 12.5px; border-top: 1px solid var(--vscode-panel-border);}
+  .steps li {
+    position: relative; padding: 6px 0 6px 34px; font-size: 12.5px;
+    border-top: 1px solid var(--vscode-panel-border);
+  }
   .steps li:first-child { border-top: none; }
-  .steps li::before {counter-increment: step; content: counter(step); position: absolute; left: 0; top: 6px; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center;}
-  code {font-family: var(--vscode-editor-font-family, monospace); font-size: 11.5px; background: var(--vscode-textCodeBlock-background, rgba(0,0,0,.2)); padding: 1px 6px; border-radius: 4px;}
+  .steps li::before {
+    counter-increment: step; content: counter(step);
+    position: absolute; left: 0; top: 6px; width: 22px; height: 22px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-size: 11px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+  }
+  code {
+    font-family: var(--vscode-editor-font-family, monospace); font-size: 11.5px;
+    background: var(--vscode-textCodeBlock-background, rgba(0,0,0,.2)); padding: 1px 6px; border-radius: 4px;
+  }
   .note { font-size: 11.5px; color: var(--vscode-descriptionForeground); margin-top: 16px; text-align: center; }
   .divider { height: 1px; background: var(--vscode-panel-border); margin: 34px 0 0; }
 </style>
@@ -114,6 +211,7 @@ function renderHtml(webview: vscode.Webview, tour: WelcomeTour = { captured: fal
       <button class="btn sec" data-act="settings">Open settings</button>
     </div>
   </div>
+
   <div class="tour${tour.captured && tour.reviewed && tour.verified ? ' done-all' : ''}">
     <h2>Get started in a minute</h2>
     <ol>
@@ -134,6 +232,7 @@ function renderHtml(webview: vscode.Webview, tour: WelcomeTour = { captured: fal
       </li>
     </ol>
   </div>
+
   <div class="wrap">
     <h2><span class="em">See</span> AI code in your editor</h2>
     <div class="lead">As soon as you accept a multi-line AI insertion (4+ lines), it’s captured and shown where you code.</div>
@@ -151,6 +250,7 @@ function renderHtml(webview: vscode.Webview, tour: WelcomeTour = { captured: fal
         <div class="actions"><button class="btn sec sm" data-cmd="lineagelens.showFileTimeline">Show timeline</button></div>
       </div>
     </div>
+
     <h2><span class="em">Review</span> &amp; gate before commit</h2>
     <div class="lead">Teams buy workflow, not raw capture. Mark what you’ve checked and stop risky AI code before it ships.</div>
     <div class="grid">
@@ -176,6 +276,7 @@ function renderHtml(webview: vscode.Webview, tour: WelcomeTour = { captured: fal
         </div>
       </div>
     </div>
+
     <h2><span class="em">Prove</span> it — evidence you can verify</h2>
     <div class="lead">A tamper-evident record of what was captured, verifiable with no server.</div>
     <div class="grid">
@@ -192,6 +293,7 @@ function renderHtml(webview: vscode.Webview, tour: WelcomeTour = { captured: fal
         <div class="actions"><button class="btn sec sm" data-cmd="lineagelens.exportCapsule">Export capsule</button></div>
       </div>
     </div>
+
     <h2><span class="em">Catch</span> risk &amp; recall blast radius</h2>
     <div class="lead">Heuristic local signals (not a security scanner) and a way to find everywhere a suspect AI block landed.</div>
     <div class="grid">
@@ -206,7 +308,9 @@ function renderHtml(webview: vscode.Webview, tour: WelcomeTour = { captured: fal
         <p>Find similar AI blocks across your captures, and see which project rules files (<code>.cursorrules</code>, <code>copilot-instructions.md</code>…) may have shaped a change.</p>
       </div>
     </div>
+
     <div class="divider"></div>
+
     <h2>Easy Mode → <span class="em">Power Mode</span></h2>
     <div class="lead">Base runs in Easy Mode out of the box. Start the LineageLens proxy to upgrade to full prompt + model lineage — no restart needed.</div>
     <div class="modes">
@@ -231,6 +335,7 @@ function renderHtml(webview: vscode.Webview, tour: WelcomeTour = { captured: fal
         </ul>
       </div>
     </div>
+
     <h2>How to switch to Power Mode</h2>
     <ol class="steps">
       <li>Start the LineageLens proxy (it listens on <code>http://localhost:8788</code> by default).</li>
@@ -244,13 +349,23 @@ function renderHtml(webview: vscode.Webview, tour: WelcomeTour = { captured: fal
       <button class="btn sec" data-cmd="lineagelens.showModeInfo">Check my current mode</button>
       <button class="btn sec" data-act="settings">Open settings</button>
     </div>
+
     <div class="note">Tip: press <code>Find a capture…</code> above (or run “LineageLens: Find a Capture…” from the command palette). In the sidebar search, <code>risk:high</code>, <code>review:unreviewed</code> and <code>source:ai</code> filter that field.</div>
   </div>
+
   <script nonce="${nonce}">
     (function () {
       const vscode = acquireVsCodeApi();
-      document.querySelectorAll('[data-cmd]').forEach(function (b) {b.addEventListener('click', function () {vscode.postMessage({ type: 'cmd', command: b.getAttribute('data-cmd') });});});
-      document.querySelectorAll('[data-act]').forEach(function (b) {b.addEventListener('click', function () {vscode.postMessage({ type: b.getAttribute('data-act') });});});
+      document.querySelectorAll('[data-cmd]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          vscode.postMessage({ type: 'cmd', command: b.getAttribute('data-cmd') });
+        });
+      });
+      document.querySelectorAll('[data-act]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          vscode.postMessage({ type: b.getAttribute('data-act') });
+        });
+      });
     })();
   </script>
 </body>

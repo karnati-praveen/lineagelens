@@ -39,7 +39,7 @@ try {
     Copy-Item (Join-Path $repoRoot "lineagelens-scripts\debug.ps1")         (Join-Path $bundleRoot "debug.ps1") -Force
     Copy-Item (Join-Path $repoRoot "lineagelens-scripts\quickstart-plus.sh") (Join-Path $bundleRoot "quickstart.sh") -Force
     Copy-Item (Join-Path $repoRoot "lineagelens-scripts\reset-plus.sh")     (Join-Path $bundleRoot "reset.sh") -Force
-    Copy-Item (Join-Path $repoRoot "lineagelens-scripts\COMMANDS.md")       (Join-Path $bundleRoot "COMMANDS.md") -Force
+    Copy-Item (Join-Path $repoRoot "lineagelens-scripts\commands-plus.md")  (Join-Path $bundleRoot "COMMANDS.md") -Force
     Copy-Item (Join-Path $repoRoot "README.md")                              (Join-Path $bundleRoot "README.md") -Force
 
     Assert-NoAdLeakage         -BundleRoot $bundleRoot

@@ -2,6 +2,7 @@ import { buildCapsule, CAPSULE_FORMAT, CAPSULE_VERSION } from '../evidence/expor
 import { verifyEvidence } from '../evidence/verifier';
 import { sealMissing, GENESIS_HASH } from '../evidence/hashChain';
 import { CaptureRecord, CAPTURE_SCHEMA_VERSION } from '../store';
+
 function rec(over: Partial<CaptureRecord> & { id: string }): CaptureRecord {
   return {
     timestamp: '2026-06-25T10:00:00.000Z',
@@ -19,14 +20,17 @@ function rec(over: Partial<CaptureRecord> & { id: string }): CaptureRecord {
     ...over,
   };
 }
+
 function sealed(n: number): CaptureRecord[] {
   const records: CaptureRecord[] = [];
+  // r0 oldest (last), r(n-1) newest (first) — mirrors the store's add().
   for (let i = 0; i < n; i++) {
     records.unshift(rec({ id: `r${i}`, timestamp: `2026-06-25T10:0${i}:00.000Z` }));
   }
   sealMissing(records);
   return records;
 }
+
 test('capsule carries metadata, records, and a passing verification', () => {
   const records = sealed(3);
   const capsule = buildCapsule(records, 'ws-1', '2026-06-25T12:00:00.000Z');
@@ -39,6 +43,24 @@ test('capsule carries metadata, records, and a passing verification', () => {
   expect(capsule.verification.ok).toBe(true);
   expect(capsule.verifierInstructions).toMatch(/eventHash/);
 });
-test('capsule records round-trip through the verifier', () => {const capsule = buildCapsule(sealed(4), 'ws', '2026-06-25T12:00:00.000Z'); expect(verifyEvidence(capsule.records).ok).toBe(true);});
-test('capsule reflects tampering detected at export time', () => {const records = sealed(2); records[0].insertedCode = 'tampered'; const capsule = buildCapsule(records, 'ws', '2026-06-25T12:00:00.000Z'); expect(capsule.verification.ok).toBe(false); expect(capsule.verification.tampered).toContain(records[0].id);});
-test('capsule is serializable to JSON', () => {const capsule = buildCapsule(sealed(2), 'ws', '2026-06-25T12:00:00.000Z'); const round = JSON.parse(JSON.stringify(capsule)); expect(round.records).toHaveLength(2); expect(round.verification.ok).toBe(true);});
+
+test('capsule records round-trip through the verifier', () => {
+  const capsule = buildCapsule(sealed(4), 'ws', '2026-06-25T12:00:00.000Z');
+  // Re-verifying the records pulled from the capsule still passes.
+  expect(verifyEvidence(capsule.records).ok).toBe(true);
+});
+
+test('capsule reflects tampering detected at export time', () => {
+  const records = sealed(2);
+  records[0].insertedCode = 'tampered';
+  const capsule = buildCapsule(records, 'ws', '2026-06-25T12:00:00.000Z');
+  expect(capsule.verification.ok).toBe(false);
+  expect(capsule.verification.tampered).toContain(records[0].id);
+});
+
+test('capsule is serializable to JSON', () => {
+  const capsule = buildCapsule(sealed(2), 'ws', '2026-06-25T12:00:00.000Z');
+  const round = JSON.parse(JSON.stringify(capsule));
+  expect(round.records).toHaveLength(2);
+  expect(round.verification.ok).toBe(true);
+});

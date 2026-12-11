@@ -1,3 +1,8 @@
+/**
+ * Property-based regression tests derived from bug-fix commits on
+ * lineagelens-base-extension (git log history).
+ */
+
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -9,27 +14,48 @@ import { normalizeConnectCode, normalizeServerUrl } from '../sync/connectWizard'
 import { resolveInsertTarget } from '../ide/insertTarget';
 import { buildDetailPanel } from '../sidebar';
 import { escapeHtml } from '../webviewUtils';
+
 const CROCKFORD_VALID = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const CROCKFORD_WITH_ALIASES = CROCKFORD_VALID + 'ILOUilou';
+
 function makeTempContext(dir: string): vscode.ExtensionContext {
   const state = new Map<string, unknown>();
   return {
     globalStorageUri: { fsPath: dir },
-    globalState: {get: <T>(k: string, d?: T) => (state.has(k) ? (state.get(k) as T) : d), update: (k: string, v: unknown) => { state.set(k, v); return Promise.resolve(); }, keys: () => [...state.keys()], setKeysForSync: () => {},},
-    secrets: {get: () => Promise.resolve(undefined), store: () => Promise.resolve(), delete: () => Promise.resolve(),},
+    globalState: {
+      get: <T>(k: string, d?: T) => (state.has(k) ? (state.get(k) as T) : d),
+      update: (k: string, v: unknown) => { state.set(k, v); return Promise.resolve(); },
+      keys: () => [...state.keys()],
+      setKeysForSync: () => {},
+    },
+    secrets: {
+      get: () => Promise.resolve(undefined),
+      store: () => Promise.resolve(),
+      delete: () => Promise.resolve(),
+    },
     subscriptions: [],
   } as unknown as vscode.ExtensionContext;
 }
+
 describe('Bug-history property tests', () => {
+  // Commit 669f894: trailing path separators must not leak the full path into fileName
   it('[669f894] filename extraction ignores trailing slashes/backslashes', () => {
     fc.assert(
       fc.property(
         fc.array(fc.stringMatching(/^[a-zA-Z0-9._-]{1,12}$/), { minLength: 1, maxLength: 5 }),
         fc.constantFrom('/', '\\', '//', '\\\\'),
-        (segments, trailing) => {const full = '/' + segments.join('/') + trailing; const extracted = full.split(/[\\/]/).filter(Boolean).pop() || full; expect(extracted).toBe(segments[segments.length - 1]); expect(extracted).not.toContain('/'); expect(extracted).not.toContain('\\');},
+        (segments, trailing) => {
+          const full = '/' + segments.join('/') + trailing;
+          const extracted = full.split(/[\\/]/).filter(Boolean).pop() || full;
+          expect(extracted).toBe(segments[segments.length - 1]);
+          expect(extracted).not.toContain('/');
+          expect(extracted).not.toContain('\\');
+        },
       ),
     );
   });
+
+  // Commit 669f894: CaptureStore.add() re-reads maxStoredCaptures dynamically on every insert
   it('[669f894] CaptureStore.add enforces dynamic maxStoredCaptures changes without reload', () => {
     const origGetConfig = vscode.workspace.getConfiguration;
     try {
@@ -41,7 +67,9 @@ describe('Bug-history property tests', () => {
             const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'll-prop-669-'));
             try {
               let currentCap = 1000;
-              (vscode.workspace as any).getConfiguration = () => ({get: (k: string, d: unknown) => (k === 'maxStoredCaptures' ? currentCap : d),});
+              (vscode.workspace as any).getConfiguration = () => ({
+                get: (k: string, d: unknown) => (k === 'maxStoredCaptures' ? currentCap : d),
+              });
               const store = new CaptureStore(makeTempContext(dir));
               currentCap = cap;
               for (let i = 0; i < total; i++) {
@@ -67,6 +95,8 @@ describe('Bug-history property tests', () => {
       (vscode.workspace as any).getConfiguration = origGetConfig;
     }
   });
+
+  // Commit 669f894: detail webview never uses inline onclick="" attributes (CSP safe)
   it('[669f894] buildDetailPanel HTML contains no inline onclick attributes for arbitrary records', () => {
     fc.assert(
       fc.property(
@@ -93,6 +123,8 @@ describe('Bug-history property tests', () => {
       { numRuns: 40 },
     );
   });
+
+  // Commit be0f008: load() backfill preserves valid confidence/source and defaults missing ones
   it('[be0f008] CaptureStore.load preserves existing confidence/source and defaults missing fields', () => {
     fc.assert(
       fc.property(
@@ -101,7 +133,16 @@ describe('Bug-history property tests', () => {
         (confidence, source) => {
           const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'll-prop-be0-'));
           try {
-            const rawRecord: Record<string, unknown> = {id: 'r1', timestamp: '2026-06-01T00:00:00.000Z', filePath: '/a.ts', fileName: 'a.ts', language: 'typescript', insertedCode: 'const x = 1;', linesAdded: 1, workspaceFolder: null,};
+            const rawRecord: Record<string, unknown> = {
+              id: 'r1',
+              timestamp: '2026-06-01T00:00:00.000Z',
+              filePath: '/a.ts',
+              fileName: 'a.ts',
+              language: 'typescript',
+              insertedCode: 'const x = 1;',
+              linesAdded: 1,
+              workspaceFolder: null,
+            };
             if (confidence !== undefined) { rawRecord.confidence = confidence; }
             if (source !== undefined) { rawRecord.source = source; }
             fs.writeFileSync(path.join(dir, 'captures.json'), JSON.stringify([rawRecord]), 'utf-8');
@@ -118,6 +159,8 @@ describe('Bug-history property tests', () => {
       { numRuns: 30 },
     );
   });
+
+  // Commit 79039df: normalizeConnectCode Crockford base32 normalization & validation
   it('[79039df] normalizeConnectCode maps valid 10-char Crockford inputs (including I/L/O/U aliases) to LL-XXXXX-XXXXX', () => {
     const charArb = fc.constantFrom(...CROCKFORD_WITH_ALIASES.split(''));
     fc.assert(
@@ -131,19 +174,29 @@ describe('Bug-history property tests', () => {
           const input = withPrefix ? `LL-${spaced}` : spaced;
           const normalized = normalizeConnectCode(input);
           expect(normalized).toMatch(/^LL-[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/);
+          // Idempotent on normalized output
           expect(normalizeConnectCode(normalized)).toBe(normalized);
         },
       ),
     );
   });
+
   it('[79039df] normalizeConnectCode rejects strings whose cleaned body length != 10 or with invalid chars', () => {
     fc.assert(
       fc.property(
-        fc.string({ minLength: 0, maxLength: 25 }).filter((s) => {let c = s.trim().toUpperCase().replace(/-/g, '').replace(/\s+/g, ''); if (c.startsWith('LL')) { c = c.slice(2); } c = c.replace(/[IL]/g, '1').replace(/O/g, '0').replace(/U/g, 'V'); return c.length !== 10 || [...c].some((ch) => !CROCKFORD_VALID.includes(ch));}),
-        (bad) => {expect(() => normalizeConnectCode(bad)).toThrow();},
+        fc.string({ minLength: 0, maxLength: 25 }).filter((s) => {
+          let c = s.trim().toUpperCase().replace(/-/g, '').replace(/\s+/g, '');
+          if (c.startsWith('LL')) { c = c.slice(2); }
+          c = c.replace(/[IL]/g, '1').replace(/O/g, '0').replace(/U/g, 'V');
+          return c.length !== 10 || [...c].some((ch) => !CROCKFORD_VALID.includes(ch));
+        }),
+        (bad) => {
+          expect(() => normalizeConnectCode(bad)).toThrow();
+        },
       ),
     );
   });
+
   it('[79039df] normalizeServerUrl always returns http(s) URL with no trailing slash', () => {
     fc.assert(
       fc.property(
@@ -158,6 +211,8 @@ describe('Bug-history property tests', () => {
       ),
     );
   });
+
+  // Commit 2805678: insertedBlock extracts inserted lines cleanly and returns null on identical or pure deletion
   it('[2805678] insertedBlock isolates newly inserted middle block with exact startLine offset', () => {
     const lineArb = fc.stringMatching(/^[a-zA-Z0-9_ =;]{1,20}$/);
     fc.assert(
@@ -170,6 +225,8 @@ describe('Bug-history property tests', () => {
           const after = [...prefix, ...inserted, ...suffix].join('\n');
           const block = insertedBlock(before, after);
           expect(block).not.toBeNull();
+          // Note: if inserted starts/ends with lines matching prefix/suffix, greedy prefix/suffix
+          // scanning shifts the window rightward while preserving the exact inserted line count!
           expect(block!.text.split('\n')).toHaveLength(inserted.length);
           expect(block!.startLine).toBeGreaterThanOrEqual(0);
           expect(block!.startLine).toBeLessThanOrEqual(prefix.length + suffix.length);
@@ -178,6 +235,8 @@ describe('Bug-history property tests', () => {
       ),
     );
   });
+
+  // Commit 1628923: Windows backslash paths match glob excludePatterns like **/node_modules/**
   it('[1628923] CaptureService.isExcluded matches excluded directories on Windows backslash paths', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'll-prop-162-'));
     const svc = new CaptureService(new CaptureStore(makeTempContext(dir)), vscode.window.createStatusBarItem(), makeTempContext(dir), () => {});
@@ -200,10 +259,17 @@ describe('Bug-history property tests', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  // Commit 1628923: corrupt/non-array captures.json is backed up instead of silently discarded
   it('[1628923] CaptureStore.load backs up any non-array or corrupt JSON rather than silently wiping', () => {
     fc.assert(
       fc.property(
-        fc.oneof(fc.constant('{bad json'), fc.constant('{"not": "array"}'), fc.constant('12345'), fc.constant('"just a string"'),),
+        fc.oneof(
+          fc.constant('{bad json'),
+          fc.constant('{"not": "array"}'),
+          fc.constant('12345'),
+          fc.constant('"just a string"'),
+        ),
         (corrupt) => {
           const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'll-prop-bak-'));
           try {
@@ -222,6 +288,8 @@ describe('Bug-history property tests', () => {
       { numRuns: 10 },
     );
   });
+
+  // Commit 1628923: resolveInsertTarget never picks a closed/non-visible lastActiveTextEditor
   it('[1628923] resolveInsertTarget falls back to none when lastActiveTextEditor is closed or not visible', () => {
     const winAny = vscode.window as any;
     const origVisible = winAny.visibleTextEditors;
@@ -230,7 +298,16 @@ describe('Bug-history property tests', () => {
       fc.assert(
         fc.property(
           fc.boolean(),
-          (isClosed) => {const staleEditor = {document: { uri: vscode.Uri.file('/stale.ts'), isClosed },} as unknown as vscode.TextEditor; winAny.visibleTextEditors = []; winAny.activeTextEditor = undefined; const target = resolveInsertTarget({ filePath: '/other.ts' }, staleEditor); expect(target.kind).toBe('none');},
+          (isClosed) => {
+            const staleEditor = {
+              document: { uri: vscode.Uri.file('/stale.ts'), isClosed },
+            } as unknown as vscode.TextEditor;
+            // Not in visibleTextEditors and no activeTextEditor
+            winAny.visibleTextEditors = [];
+            winAny.activeTextEditor = undefined;
+            const target = resolveInsertTarget({ filePath: '/other.ts' }, staleEditor);
+            expect(target.kind).toBe('none');
+          },
         ),
       );
     } finally {
@@ -238,5 +315,16 @@ describe('Bug-history property tests', () => {
       winAny.activeTextEditor = origActive;
     }
   });
-  it('[e88e82c] escapeHtml never leaves raw <, >, or " in output', () => {fc.assert(fc.property(fc.string(), (raw) => {const escaped = escapeHtml(raw); expect(escaped).not.toContain('<'); expect(escaped).not.toContain('>'); expect(escaped).not.toContain('"');}),);});
+
+  // Commit e88e82c: HTML escaping eliminates all raw <, >, ", & characters
+  it('[e88e82c] escapeHtml never leaves raw <, >, or " in output', () => {
+    fc.assert(
+      fc.property(fc.string(), (raw) => {
+        const escaped = escapeHtml(raw);
+        expect(escaped).not.toContain('<');
+        expect(escaped).not.toContain('>');
+        expect(escaped).not.toContain('"');
+      }),
+    );
+  });
 });

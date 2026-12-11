@@ -1,29 +1,72 @@
 'use strict';
+
+/**
+ * Property-based tests (fast-check) for the LineageLens CLI blame engine
+ * and record-source loaders.
+ */
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const fc = require('fast-check');
-const {normalizeRecords, filterRecordsForFile, blameLines, computeStats, normLine, isSignificantLine,} = require('../src/blame/lineagelens-cli-blame-engine');
-const {loadRecords, loadRecordsFromFile, loadRecordsFromBackend,} = require('../src/blame/lineagelens-cli-record-source');
+
+const {
+  normalizeRecords,
+  filterRecordsForFile,
+  blameLines,
+  computeStats,
+  normLine,
+  isSignificantLine,
+} = require('../src/blame/lineagelens-cli-blame-engine');
+const {
+  loadRecords,
+  loadRecordsFromFile,
+  loadRecordsFromBackend,
+} = require('../src/blame/lineagelens-cli-record-source');
+
+// ── Arbitraries ───────────────────────────────────────────────────────────────
+
+// Printable ASCII line without CR/LF so line counts are unambiguous.
 const PRINTABLE_ASCII = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i));
 const ALNUM_LOWER = 'abcdefghijklmnopqrstuvwxyz0123456789_'.split('');
 const HEX_DASH = 'abcdef0123456789-'.split('');
-const safeLineArb = fc.string({unit: fc.constantFrom(...PRINTABLE_ASCII), minLength: 0, maxLength: 60,});
+
+const safeLineArb = fc.string({
+  unit: fc.constantFrom(...PRINTABLE_ASCII),
+  minLength: 0,
+  maxLength: 60,
+});
+
+// Significant code line: >= 8 chars after collapsing whitespace, contains alnum.
 const significantLineArb = fc
-  .tuple(fc.constantFrom('const ', 'let ', 'return ', 'def ', 'function '), fc.string({ unit: fc.constantFrom(...ALNUM_LOWER), minLength: 6, maxLength: 20 }), fc.constantFrom('();', ' = 42;', '(ctx);', ': pass'),)
+  .tuple(
+    fc.constantFrom('const ', 'let ', 'return ', 'def ', 'function '),
+    fc.string({ unit: fc.constantFrom(...ALNUM_LOWER), minLength: 6, maxLength: 20 }),
+    fc.constantFrom('();', ' = 42;', '(ctx);', ': pass'),
+  )
   .map(([prefix, ident, suffix]) => prefix + ident + suffix);
+
 const fileLinesArb = fc.array(safeLineArb, { minLength: 1, maxLength: 30 });
+
 const recordArb = fc.record({
   id: fc.string({ unit: fc.constantFrom(...HEX_DASH), minLength: 1, maxLength: 16 }),
   filePath: fc.constantFrom('src/app.js', '/repo/src/app.js', 'C:\\repo\\src\\app.js'),
   insertedCode: fc.array(fc.oneof(significantLineArb, safeLineArb), { minLength: 1, maxLength: 6 }).map((ls) => ls.join('\n')),
   model: fc.option(fc.constantFrom('claude-opus-4-8', 'gpt-4o', 'llama3.2'), { nil: null }),
-  timestamp: fc.constantFrom('2026-01-01T00:00:00Z', '2026-03-15T12:00:00Z', '2026-06-01T09:30:00Z', null,),
+  timestamp: fc.constantFrom(
+    '2026-01-01T00:00:00Z',
+    '2026-03-15T12:00:00Z',
+    '2026-06-01T09:30:00Z',
+    null,
+  ),
   confidence: fc.option(fc.double({ min: 0, max: 1, noNaN: true }), { nil: null }),
   source: fc.constantFrom('ai', 'paste', 'unknown'),
 });
+
+// Perturb horizontal whitespace without merging tokens or changing line breaks:
+// pad edges and expand any existing space/tab run into a longer space/tab run.
 function perturbHorizontalWhitespace(text, prefixSpaces, suffixTabs) {
   const padL = ' '.repeat(prefixSpaces);
   const padR = '\t'.repeat(suffixTabs);
@@ -35,6 +78,9 @@ function perturbHorizontalWhitespace(text, prefixSpaces, suffixTabs) {
     })
     .join('\n');
 }
+
+// ── Blame engine property tests ───────────────────────────────────────────────
+
 test('property: exact contiguous block insertion is always attributed as AI exact match', () => {
   fc.assert(
     fc.property(
@@ -43,7 +89,15 @@ test('property: exact contiguous block insertion is always attributed as AI exac
       fc.array(safeLineArb, { minLength: 0, maxLength: 8 }),
       (before, block, after) => {
         const fileText = [...before, ...block, ...after].join('\n');
-        const rec = {id: 'exact-rec', filePath: 'src/app.js', insertedCode: block.join('\n'), model: 'claude-sonnet-4-6', timestamp: '2026-06-01T00:00:00Z', confidence: 0.9, source: 'ai',};
+        const rec = {
+          id: 'exact-rec',
+          filePath: 'src/app.js',
+          insertedCode: block.join('\n'),
+          model: 'claude-sonnet-4-6',
+          timestamp: '2026-06-01T00:00:00Z',
+          confidence: 0.9,
+          source: 'ai',
+        };
         const blame = blameLines(fileText, [rec]);
         const start = before.length;
         for (let i = 0; i < block.length; i++) {
@@ -56,6 +110,7 @@ test('property: exact contiguous block insertion is always attributed as AI exac
     ),
   );
 });
+
 test('property: whitespace-insensitivity preserves identical per-line attributions', () => {
   fc.assert(
     fc.property(
@@ -66,14 +121,21 @@ test('property: whitespace-insensitivity preserves identical per-line attributio
       (lines, records, prefixSpaces, suffixTabs) => {
         const fileText = lines.join('\n');
         const baseline = blameLines(fileText, records);
-        const perturbedRecords = records.map((r) => ({...r, insertedCode: perturbHorizontalWhitespace(r.insertedCode, prefixSpaces, suffixTabs),}));
+        const perturbedRecords = records.map((r) => ({
+          ...r,
+          insertedCode: perturbHorizontalWhitespace(r.insertedCode, prefixSpaces, suffixTabs),
+        }));
         const shifted = blameLines(fileText, perturbedRecords);
+
         assert.equal(shifted.length, baseline.length);
-        for (let i = 0; i < baseline.length; i++) {assert.deepEqual(shifted[i].attribution, baseline[i].attribution);}
+        for (let i = 0; i < baseline.length; i++) {
+          assert.deepEqual(shifted[i].attribution, baseline[i].attribution);
+        }
       },
     ),
   );
 });
+
 test('property: no line is attributed twice and stats stay consistent', () => {
   fc.assert(
     fc.property(
@@ -82,12 +144,17 @@ test('property: no line is attributed twice and stats stay consistent', () => {
       (lines, records) => {
         const fileText = lines.join('\n');
         const blame = blameLines(fileText, records);
+
         assert.equal(blame.length, lines.length);
         for (let i = 0; i < blame.length; i++) {
           assert.equal(blame[i].lineNo, i + 1);
           assert.equal(blame[i].text, lines[i]);
-          if (blame[i].attribution !== null) {assert.ok(typeof blame[i].attribution === 'object' && !Array.isArray(blame[i].attribution)); assert.ok(blame[i].attribution.matchType === 'exact' || blame[i].attribution.matchType === 'partial');}
+          if (blame[i].attribution !== null) {
+            assert.ok(typeof blame[i].attribution === 'object' && !Array.isArray(blame[i].attribution));
+            assert.ok(blame[i].attribution.matchType === 'exact' || blame[i].attribution.matchType === 'partial');
+          }
         }
+
         const stats = computeStats(blame);
         assert.equal(stats.aiLines, stats.exactLines + stats.partialLines);
         assert.ok(stats.aiLines <= stats.totalLines);
@@ -98,6 +165,7 @@ test('property: no line is attributed twice and stats stay consistent', () => {
     ),
   );
 });
+
 test('property: --min-confidence is monotonic (higher threshold never increases attributed lines)', () => {
   fc.assert(
     fc.property(
@@ -109,8 +177,10 @@ test('property: --min-confidence is monotonic (higher threshold never increases 
         const cLow = Math.min(a, b);
         const cHigh = Math.max(a, b);
         const fileText = lines.join('\n');
+
         const blameLow = blameLines(fileText, records, { minConfidence: cLow });
         const blameHigh = blameLines(fileText, records, { minConfidence: cHigh });
+
         for (let i = 0; i < lines.length; i++) {
           if (blameHigh[i].attribution !== null) {
             assert.notEqual(
@@ -120,6 +190,7 @@ test('property: --min-confidence is monotonic (higher threshold never increases 
             );
           }
         }
+
         const statsLow = computeStats(blameLow);
         const statsHigh = computeStats(blameHigh);
         assert.ok(statsHigh.aiLines <= statsLow.aiLines);
@@ -127,11 +198,35 @@ test('property: --min-confidence is monotonic (higher threshold never increases 
     ),
   );
 });
+
 test('property: normLine is idempotent and isSignificantLine enforces length + alnum invariants', () => {
-  fc.assert(fc.property(fc.string(), (s) => {const once = normLine(s); const twice = normLine(once); assert.equal(twice, once); assert.equal(once.trim(), once); assert.equal(/\s{2,}/.test(once), false); if (isSignificantLine(once)) {assert.ok(once.length >= 8); assert.ok(/[a-zA-Z0-9]/.test(once));}}),);
+  fc.assert(
+    fc.property(fc.string(), (s) => {
+      const once = normLine(s);
+      const twice = normLine(once);
+      assert.equal(twice, once);
+      assert.equal(once.trim(), once);
+      assert.equal(/\s{2,}/.test(once), false);
+      if (isSignificantLine(once)) {
+        assert.ok(once.length >= 8);
+        assert.ok(/[a-zA-Z0-9]/.test(once));
+      }
+    }),
+  );
 });
+
+// ── Record-source loader property tests ───────────────────────────────────────
+
 test('property: normalizeRecords never throws on arbitrary text and roundtrips extension exports', () => {
-  fc.assert(fc.property(fc.string(), (raw) => {const res = normalizeRecords(raw); assert.ok(Array.isArray(res.records)); assert.ok(typeof res.format === 'string'); assert.ok(Array.isArray(res.warnings));}),);
+  fc.assert(
+    fc.property(fc.string(), (raw) => {
+      const res = normalizeRecords(raw);
+      assert.ok(Array.isArray(res.records));
+      assert.ok(typeof res.format === 'string');
+      assert.ok(Array.isArray(res.warnings));
+    }),
+  );
+
   fc.assert(
     fc.property(
       fc.array(
@@ -150,18 +245,29 @@ test('property: normalizeRecords never throws on arbitrary text and roundtrips e
         const res = normalizeRecords(JSON.stringify(items));
         assert.equal(res.format, 'extension-export');
         assert.equal(res.records.length, items.length);
-        for (let i = 0; i < items.length; i++) {assert.equal(res.records[i].insertedCode, items[i].insertedCode); assert.equal(res.records[i].model, items[i].modelName); assert.equal(res.records[i].confidence, items[i].confidence);}
+        for (let i = 0; i < items.length; i++) {
+          assert.equal(res.records[i].insertedCode, items[i].insertedCode);
+          assert.equal(res.records[i].model, items[i].modelName);
+          assert.equal(res.records[i].confidence, items[i].confidence);
+        }
       },
     ),
   );
 });
+
 test('property: loadRecordsFromFile roundtrips extension JSON and agent-trace JSONL files', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'll-prop-loader-'));
   try {
     fc.assert(
       fc.property(
         fc.array(
-          fc.record({id: fc.string({ unit: fc.constantFrom(...'abcdef0123456789'.split('')), minLength: 4, maxLength: 12 }), filePath: fc.constantFrom('src/auth.py', 'lib/utils.ts'), insertedCode: significantLineArb, modelName: fc.constantFrom('claude-sonnet-4-6', 'llama3.2'), confidence: fc.double({ min: 0, max: 1, noNaN: true }),}),
+          fc.record({
+            id: fc.string({ unit: fc.constantFrom(...'abcdef0123456789'.split('')), minLength: 4, maxLength: 12 }),
+            filePath: fc.constantFrom('src/auth.py', 'lib/utils.ts'),
+            insertedCode: significantLineArb,
+            modelName: fc.constantFrom('claude-sonnet-4-6', 'llama3.2'),
+            confidence: fc.double({ min: 0, max: 1, noNaN: true }),
+          }),
           { minLength: 1, maxLength: 5 },
         ),
         (items) => {
@@ -170,7 +276,10 @@ test('property: loadRecordsFromFile roundtrips extension JSON and agent-trace JS
           const loaded = loadRecordsFromFile(p);
           assert.equal(loaded.format, 'extension-export');
           assert.equal(loaded.records.length, items.length);
-          assert.deepEqual(loaded.records.map((r) => r.insertedCode), items.map((r) => r.insertedCode),);
+          assert.deepEqual(
+            loaded.records.map((r) => r.insertedCode),
+            items.map((r) => r.insertedCode),
+          );
         },
       ),
     );
@@ -178,6 +287,7 @@ test('property: loadRecordsFromFile roundtrips extension JSON and agent-trace JS
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
 test('property: loadRecordsFromBackend pages cleanly and falls back to basename on filePathFilter', async () => {
   await fc.assert(
     fc.asyncProperty(
@@ -218,6 +328,8 @@ test('property: loadRecordsFromBackend pages cleanly and falls back to basename 
       },
     ),
   );
+
+  // Basename fallback property when full path yields 0 results
   await fc.assert(
     fc.asyncProperty(
       fc.string({ unit: fc.constantFrom(...'abcdefghijklmnopqrstuvwxyz'.split('')), minLength: 3, maxLength: 10 }),
@@ -225,7 +337,19 @@ test('property: loadRecordsFromBackend pages cleanly and falls back to basename 
       async (dirName, code) => {
         const origFetch = global.fetch;
         const queriedPaths = [];
-        global.fetch = async (_url, init) => {const body = JSON.parse(init.body); queriedPaths.push(body.filePath); if (body.filePath === 'target.py') {return {ok: true, json: async () => ({results: [{ uuid: 'u-1', filePath: 'target.py', record: { insertedCode: code } }],}),};} return { ok: true, json: async () => ({ results: [] }) };};
+        global.fetch = async (_url, init) => {
+          const body = JSON.parse(init.body);
+          queriedPaths.push(body.filePath);
+          if (body.filePath === 'target.py') {
+            return {
+              ok: true,
+              json: async () => ({
+                results: [{ uuid: 'u-1', filePath: 'target.py', record: { insertedCode: code } }],
+              }),
+            };
+          }
+          return { ok: true, json: async () => ({ results: [] }) };
+        };
         try {
           const full = path.join(dirName, 'nested', 'target.py');
           const res = await loadRecordsFromBackend('http://backend:8787', 'tok', 'ws', full);
@@ -240,6 +364,7 @@ test('property: loadRecordsFromBackend pages cleanly and falls back to basename 
     ),
   );
 });
+
 test('property: loadRecords rejects missing workspace in backend mode and missing source', async () => {
   const prevUrl = process.env.LINEAGELENS_URL;
   const prevTok = process.env.LINEAGELENS_TOKEN;

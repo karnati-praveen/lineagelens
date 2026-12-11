@@ -1,7 +1,22 @@
 import * as vscode from 'vscode';
 import { CaptureStore, CaptureSource, ReviewState } from './store';
 import { getNonce, buildWebviewCsp } from './webviewUtils';
-interface CardData {id: string; fileName: string; language: string; linesAdded: number; timestamp: string; confidence: number; source: CaptureSource; reviewState: ReviewState; risk: { label: string; severity: string } | null; filePath: string; workspaceFolder: string | null; preview: string;}
+
+interface CardData {
+  id: string;
+  fileName: string;
+  language: string;
+  linesAdded: number;
+  timestamp: string;
+  confidence: number;
+  source: CaptureSource;
+  reviewState: ReviewState;
+  risk: { label: string; severity: string } | null;
+  filePath: string;
+  workspaceFolder: string | null;
+  preview: string;
+}
+
 const SIDEBAR_COMMANDS = new Set<string>([
   'lineagelens.openWelcome',
   'lineagelens.searchCaptures',
@@ -16,16 +31,31 @@ const SIDEBAR_COMMANDS = new Set<string>([
   'lineagelensBase.connectToServer',
   'lineagelensBase.disconnectServer',
 ]);
-function firstMeaningfulLine(code: string): string {for (const line of code.split('\n')) {const t = line.trim(); if (t) { return t.slice(0, 140); }} return '';}
+
+function firstMeaningfulLine(code: string): string {
+  for (const line of code.split('\n')) {
+    const t = line.trim();
+    if (t) { return t.slice(0, 140); }
+  }
+  return '';
+}
+
 export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
   static readonly VIEW_ID = 'lineagelens.captures';
+
   private view?: vscode.WebviewView;
   private lastPost = { records: 0, ok: true, error: '', at: '' };
   private postSeq = 0;
-  constructor(private readonly store: CaptureStore, private readonly onMutate: () => void,) { }
+
+  constructor(
+    private readonly store: CaptureStore,
+    private readonly onMutate: () => void,
+  ) { }
+
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.view = webviewView;
     webviewView.webview.options = { enableScripts: true };
+
     webviewView.webview.onDidReceiveMessage((msg: { type: string; id?: string; source?: string; command?: string; error?: string }) => {
       switch (msg.type) {
         case 'ready': this.postRecords(); break;
@@ -38,18 +68,33 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
         case 'copy': if (msg.id) { vscode.commands.executeCommand('lineagelens.copyCode', msg.id); } break;
         case 'reveal': if (msg.id) { vscode.commands.executeCommand('lineagelens.revealInFile', msg.id); } break;
         case 'delete': if (msg.id) { vscode.commands.executeCommand('lineagelens.deleteCapture', msg.id); } break;
-        case 'reviewed': {if (msg.id && this.store.setReviewState(msg.id, 'reviewed')) { this.onMutate(); } break;}
+        case 'reviewed': {
+          if (msg.id && this.store.setReviewState(msg.id, 'reviewed')) { this.onMutate(); }
+          break;
+        }
         case 'clearAll': vscode.commands.executeCommand('lineagelens.clearAll'); break;
         case 'cmd': if (msg.command && SIDEBAR_COMMANDS.has(msg.command)) { vscode.commands.executeCommand(msg.command); } break;
-        case 'reclassify': {const src = msg.source as CaptureSource; if (msg.id && (src === 'ai' || src === 'paste' || src === 'unknown')) {if (this.store.setClassification(msg.id, src)) { this.onMutate(); }} break;}
+        case 'reclassify': {
+          const src = msg.source as CaptureSource;
+          if (msg.id && (src === 'ai' || src === 'paste' || src === 'unknown')) {
+            if (this.store.setClassification(msg.id, src)) { this.onMutate(); }
+          }
+          break;
+        }
       }
     });
+
     webviewView.onDidChangeVisibility(() => { if (webviewView.visible) { this.postRecords(); } });
     webviewView.onDidDispose(() => { if (this.view === webviewView) { this.view = undefined; } });
+
     webviewView.webview.html = this.html(webviewView.webview);
-    for (const delay of [0, 75, 250, 750, 1500]) {setTimeout(() => { this.postRecords(); }, delay);}
+    for (const delay of [0, 75, 250, 750, 1500]) {
+      setTimeout(() => { this.postRecords(); }, delay);
+    }
   }
+
   refresh(): void { this.postRecords(); }
+
   diagnostics(): string {
     return [
       `viewLive=${Boolean(this.view)}`,
@@ -60,6 +105,7 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
       `lastPostError=${this.lastPost.error || 'none'}`,
     ].join('\n');
   }
+
   private postRecords(): void {
     if (!this.view) { return; }
     const cards: CardData[] = this.store.getAll().map(r => ({
@@ -78,21 +124,39 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
       workspaceFolder: r.workspaceFolder,
       preview: firstMeaningfulLine(r.insertedCode ?? ''),
     }));
+
     const cfg = vscode.workspace.getConfiguration('lineagelensBase');
     const backendUrl = (cfg.get<string>('backendUrl', '') ?? '').trim();
     const workspaceId = (cfg.get<string>('workspaceId', '') ?? '').trim();
     const server = backendUrl ? { backendUrl, workspaceId: workspaceId || 'default' } : null;
-    const stats = {total: cards.length, needsReview: cards.filter(c => c.reviewState === 'unreviewed' || c.reviewState === 'needs_changes').length, highRisk: cards.filter(c => c.risk?.severity === 'high').length, ai: cards.filter(c => c.source === 'ai').length, paste: cards.filter(c => c.source === 'paste').length,};
+    const stats = {
+      total: cards.length,
+      needsReview: cards.filter(c => c.reviewState === 'unreviewed' || c.reviewState === 'needs_changes').length,
+      highRisk: cards.filter(c => c.risk?.severity === 'high').length,
+      ai: cards.filter(c => c.source === 'ai').length,
+      paste: cards.filter(c => c.source === 'paste').length,
+    };
+
     const seq = ++this.postSeq;
     this.lastPost = { records: cards.length, ok: true, error: '', at: new Date().toISOString() };
     this.view.webview.postMessage({ type: 'data', seq, records: cards, server, stats }).then(
-      ok => {if (!ok) {this.lastPost = { records: cards.length, ok: false, error: 'postMessage returned false', at: new Date().toISOString() }; console.warn('LineageLens Base sidebar postMessage returned false');}},
-      err => {this.lastPost = { records: cards.length, ok: false, error: String(err), at: new Date().toISOString() }; console.error('LineageLens Base sidebar postMessage failed:', err);},
+      ok => {
+        if (!ok) {
+          this.lastPost = { records: cards.length, ok: false, error: 'postMessage returned false', at: new Date().toISOString() };
+          console.warn('LineageLens Base sidebar postMessage returned false');
+        }
+      },
+      err => {
+        this.lastPost = { records: cards.length, ok: false, error: String(err), at: new Date().toISOString() };
+        console.error('LineageLens Base sidebar postMessage failed:', err);
+      },
     );
   }
+
   private html(webview: vscode.Webview): string {
     const nonce = getNonce();
     const csp = buildWebviewCsp(webview, nonce);
+
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -115,48 +179,106 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; }
-  body {font-family: var(--vscode-font-family); font-size: 12px; color: var(--text); background: radial-gradient(520px 260px at 12% -6%, rgba(139,149,255,.15), transparent 58%), radial-gradient(360px 220px at 90% 8%, rgba(57,217,138,.08), transparent 60%), var(--bg); padding: 8px 10px 22px;}
+  body {
+    font-family: var(--vscode-font-family);
+    font-size: 12px;
+    color: var(--text);
+    background:
+      radial-gradient(520px 260px at 12% -6%, rgba(139,149,255,.15), transparent 58%),
+      radial-gradient(360px 220px at 90% 8%, rgba(57,217,138,.08), transparent 60%),
+      var(--bg);
+    padding: 8px 10px 22px;
+  }
   button, input, select { font: inherit; }
   button { color: inherit; }
-  .top {position: sticky; top: 0; z-index: 10; margin: -8px -10px 10px; padding: 8px 10px 9px; background: linear-gradient(180deg, var(--bg) 82%, transparent); backdrop-filter: blur(10px);}
-  .total-pill {flex: none; display: inline-flex; align-items: baseline; gap: 4px; border: 1px solid var(--line); background: rgba(255,255,255,.055); border-radius: 999px; padding: 4px 8px;}
+
+  .top {
+    position: sticky; top: 0; z-index: 10;
+    margin: -8px -10px 10px; padding: 8px 10px 9px;
+    background: linear-gradient(180deg, var(--bg) 82%, transparent);
+    backdrop-filter: blur(10px);
+  }
+  .total-pill {
+    flex: none; display: inline-flex; align-items: baseline; gap: 4px;
+    border: 1px solid var(--line); background: rgba(255,255,255,.055);
+    border-radius: 999px; padding: 4px 8px;
+  }
   .total-pill strong { font-size: 12px; }
   .total-pill span { color: var(--muted); font-size: 10px; }
+
   .status-row { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; }
-  .server {flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; color: var(--muted); border: 1px solid var(--line); background: rgba(255,255,255,.035); border-radius: 9px; padding: 5px 8px;}
+  .server {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px;
+    color: var(--muted); border: 1px solid var(--line); background: rgba(255,255,255,.035);
+    border-radius: 9px; padding: 5px 8px;
+  }
   .server-dot { width: 7px; height: 7px; border-radius: 50%; background: #747474; flex: none; }
   .server-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .server-count { margin-left: auto; color: var(--text); font-size: 10.5px; white-space: nowrap; }
-  .ghost-btn {flex: none; border: 1px solid var(--line); background: rgba(255,255,255,.045); border-radius: 9px; padding: 5px 8px; color: var(--text); cursor: pointer;}
+  .ghost-btn {
+    flex: none; border: 1px solid var(--line); background: rgba(255,255,255,.045);
+    border-radius: 9px; padding: 5px 8px; color: var(--text); cursor: pointer;
+  }
   .ghost-btn:hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); background: rgba(139,149,255,.12); }
-  .searchbox {display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: rgba(255,255,255,.06); border-radius: 10px; padding: 6px 9px; margin-bottom: 7px;}
+
+  .searchbox {
+    display: flex; align-items: center; gap: 8px;
+    border: 1px solid var(--line); background: rgba(255,255,255,.06);
+    border-radius: 10px; padding: 6px 9px; margin-bottom: 7px;
+  }
   .searchbox:focus-within { border-color: color-mix(in srgb, var(--accent) 75%, white 5%); box-shadow: 0 0 0 1px rgba(139,149,255,.14); }
   .mag { color: var(--muted); font-size: 13px; }
   #search { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); }
   #search::placeholder { color: color-mix(in srgb, var(--muted) 78%, transparent); }
+
   .chips { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
   .chips::-webkit-scrollbar { display: none; }
-  .chip {flex: none; border: 1px solid var(--line); background: rgba(255,255,255,.035); border-radius: 999px; padding: 4px 8px; color: var(--muted); cursor: pointer; white-space: nowrap;}
+  .chip {
+    flex: none; border: 1px solid var(--line); background: rgba(255,255,255,.035);
+    border-radius: 999px; padding: 4px 8px; color: var(--muted); cursor: pointer; white-space: nowrap;
+  }
   .chip strong { color: var(--text); font-weight: 650; }
   .chip:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
   .chip.active { color: #fff; background: rgba(139,149,255,.18); border-color: rgba(139,149,255,.55); }
   .chip.danger.active { background: rgba(255,107,107,.16); border-color: rgba(255,107,107,.55); }
+
   .controls { display: flex; align-items: center; gap: 7px; margin: 7px 0 9px; }
-  .controls select {min-width: 0; flex: 1; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.045); color: var(--text); padding: 5px 8px; outline: 0;}
-  .action {border: 1px solid var(--line); border-radius: 10px; padding: 5px 8px; background: rgba(255,255,255,.045); color: var(--text); cursor: pointer; white-space: nowrap;}
+  .controls select {
+    min-width: 0; flex: 1; border: 1px solid var(--line); border-radius: 10px;
+    background: rgba(255,255,255,.045); color: var(--text); padding: 5px 8px; outline: 0;
+  }
+  .action {
+    border: 1px solid var(--line); border-radius: 10px; padding: 5px 8px;
+    background: rgba(255,255,255,.045); color: var(--text); cursor: pointer; white-space: nowrap;
+  }
   .action.primary { border-color: rgba(57,217,138,.35); background: rgba(57,217,138,.11); }
   .action:hover { border-color: rgba(139,149,255,.55); }
   .more { position: relative; }
-  .more-menu {display: none; position: absolute; right: 0; top: 31px; min-width: 150px; z-index: 20; border: 1px solid var(--line); border-radius: 12px; padding: 5px; background: color-mix(in srgb, var(--bg) 88%, white 8%); box-shadow: 0 10px 32px rgba(0,0,0,.32);}
+  .more-menu {
+    display: none; position: absolute; right: 0; top: 31px; min-width: 150px; z-index: 20;
+    border: 1px solid var(--line); border-radius: 12px; padding: 5px;
+    background: color-mix(in srgb, var(--bg) 88%, white 8%); box-shadow: 0 10px 32px rgba(0,0,0,.32);
+  }
   .more.open .more-menu { display: block; }
   .more-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; border-radius: 8px; padding: 7px 8px; cursor: pointer; }
   .more-menu button:hover { background: rgba(255,255,255,.07); }
   .clear { color: var(--red); }
+
   #list { margin: 0 -10px; }
-  .group-head {display: flex; align-items: center; gap: 7px; margin: 15px 0 5px; padding: 0 12px; color: var(--muted); font-size: 10px; font-weight: 760; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; user-select: none;}
+  .group-head {
+    display: flex; align-items: center; gap: 7px; margin: 15px 0 5px; padding: 0 12px;
+    color: var(--muted); font-size: 10px; font-weight: 760; letter-spacing: .08em; text-transform: uppercase;
+    cursor: pointer; user-select: none;
+  }
   .group-head .gcount { margin-left: auto; color: var(--text); background: rgba(255,255,255,.07); border-radius: 999px; padding: 1px 7px; letter-spacing: 0; text-transform: none; }
   .group-head.collapsed .caret { transform: rotate(-90deg); }
-  .card {position: relative; margin: 0 0 7px; padding: 10px 11px 9px 13px; border-top: 1px solid transparent; border-bottom: 1px solid var(--line); background: linear-gradient(90deg, rgba(139,149,255,.07), transparent 46%); cursor: pointer;}
+
+  .card {
+    position: relative; margin: 0 0 7px; padding: 10px 11px 9px 13px;
+    border-top: 1px solid transparent; border-bottom: 1px solid var(--line);
+    background: linear-gradient(90deg, rgba(139,149,255,.07), transparent 46%);
+    cursor: pointer;
+  }
   .card:hover, .card:focus-within { background: rgba(255,255,255,.045); border-top-color: var(--line); }
   .card::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 4px 4px 0; background: #747474; }
   .card.s-ai::before { background: var(--accent); }
@@ -184,6 +306,7 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
   .card-actions button:hover { border-color: rgba(139,149,255,.55); background: rgba(139,149,255,.12); }
   .card-actions .ok { flex: .7; color: var(--green); border-color: rgba(57,217,138,.35); }
   .card-actions .del { flex: .7; color: var(--red); }
+
   .state { text-align: center; padding: 54px 22px; color: var(--muted); }
   .state .mark { width: 42px; height: 42px; margin: 0 auto 13px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,.04); color: var(--text); font-size: 18px; }
   .state .title { color: var(--text); font-weight: 720; margin-bottom: 5px; }
@@ -201,10 +324,12 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
       </div>
       <button id="server-act-btn" class="ghost-btn" data-cmd="lineagelensBase.connectToServer" type="button">Connect</button>
     </div>
+
     <label class="searchbox">
       <span class="mag">Search</span>
       <input id="search" type="text" placeholder="files, risks, source, review state" />
     </label>
+
     <div class="chips" role="toolbar" aria-label="Capture filters">
       <button class="chip active" data-filter="all" type="button">All <strong id="chip-all">0</strong></button>
       <button class="chip" data-filter="inbox" type="button">Inbox <strong id="chip-inbox">0</strong></button>
@@ -212,6 +337,7 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
       <button class="chip" data-filter="ai" type="button">AI <strong id="chip-ai">0</strong></button>
       <button class="chip" data-filter="paste" type="button">Paste <strong id="chip-paste">0</strong></button>
     </div>
+
     <div class="controls">
       <select id="group" title="Group captures">
         <option value="none">No grouping</option>
@@ -236,6 +362,7 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
       </div>
     </div>
   </div>
+
   <div id="list"></div>
   <div id="error" class="state hidden">
     <div class="mark">!</div>
@@ -247,6 +374,7 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
     <div class="title">No captures yet</div>
     <div class="copy">Accept or paste 4+ lines of code. LineageLens will add the evidence here automatically.</div>
   </div>
+
   <script nonce="${nonce}">
     (function() {
       var vscode = acquireVsCodeApi();
@@ -256,9 +384,16 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
       var group = 'none';
       var filter = 'all';
       var collapsed = new Set();
+
       function el(id) { return document.getElementById(id); }
       function text(id, value) { var node = el(id); if (node) node.textContent = String(value); }
-      function esc(value) {return String(value == null ? '' : value).split('&').join('&amp;').split('<').join('&lt;').split('>').join('&gt;').split('"').join('&quot;');}
+      function esc(value) {
+        return String(value == null ? '' : value)
+          .split('&').join('&amp;')
+          .split('<').join('&lt;')
+          .split('>').join('&gt;')
+          .split('"').join('&quot;');
+      }
       function lower(value) { return String(value == null ? '' : value).toLowerCase(); }
       function showError(err) {
         var msg = err && (err.stack || err.message || String(err)) || 'Unknown sidebar error';
@@ -271,8 +406,18 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
       }
       window.addEventListener('error', function(e) { showError(e.error || e.message); });
       window.addEventListener('unhandledrejection', function(e) { showError(e.reason); });
-      function parentPath(filePath) {var value = String(filePath || ''); var i = Math.max(value.lastIndexOf('/'), value.lastIndexOf(String.fromCharCode(92))); return i >= 0 ? value.slice(0, i) : '';}
-      function displayUrl(url) {var value = String(url || ''); if (value.indexOf('https://') === 0) return value.slice(8); if (value.indexOf('http://') === 0) return value.slice(7); return value;}
+
+      function parentPath(filePath) {
+        var value = String(filePath || '');
+        var i = Math.max(value.lastIndexOf('/'), value.lastIndexOf(String.fromCharCode(92)));
+        return i >= 0 ? value.slice(0, i) : '';
+      }
+      function displayUrl(url) {
+        var value = String(url || '');
+        if (value.indexOf('https://') === 0) return value.slice(8);
+        if (value.indexOf('http://') === 0) return value.slice(7);
+        return value;
+      }
       function relTime(iso) {
         var time = new Date(iso).getTime();
         if (!time) return 'unknown';
@@ -283,15 +428,25 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
         if (secs < 172800) return 'yesterday';
         return new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
       }
-      function needsReview(r) {return (r.reviewState || 'unreviewed') === 'unreviewed' || r.reviewState === 'needs_changes';}
-      function sourceLabel(source) {if (source === 'ai') return 'AI'; if (source === 'paste') return 'Paste'; return 'Unknown';}
+      function needsReview(r) {
+        return (r.reviewState || 'unreviewed') === 'unreviewed' || r.reviewState === 'needs_changes';
+      }
+      function sourceLabel(source) {
+        if (source === 'ai') return 'AI';
+        if (source === 'paste') return 'Paste';
+        return 'Unknown';
+      }
       function reviewBadge(state) {
         if (state === 'reviewed' || state === 'accepted') return '<span class="badge review-ok">reviewed</span>';
         if (state === 'needs_changes') return '<span class="badge review-bad">needs changes</span>';
         if (state === 'rejected') return '<span class="badge review-bad">rejected</span>';
         return '<span class="badge review-new">new</span>';
       }
-      function riskBadge(risk) {if (!risk) return ''; var cls = risk.severity === 'high' ? 'risk-high' : risk.severity === 'medium' ? 'risk-medium' : ''; return '<span class="badge ' + cls + '">' + esc(risk.label || risk.severity) + '</span>';}
+      function riskBadge(risk) {
+        if (!risk) return '';
+        var cls = risk.severity === 'high' ? 'risk-high' : risk.severity === 'medium' ? 'risk-medium' : '';
+        return '<span class="badge ' + cls + '">' + esc(risk.label || risk.severity) + '</span>';
+      }
       function dayBucket(iso) {
         var d = new Date(iso);
         if (!d.getTime()) return { key: 'unknown', label: 'Unknown date' };
@@ -304,13 +459,18 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
         if (delta === 1) return { key: key, label: 'Yesterday' };
         return { key: key, label: d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) };
       }
+
       function matchesQuery(r, q) {
         if (!q) return true;
         var colon = q.indexOf(':');
         if (colon > 0) {
           var field = q.slice(0, colon);
           var value = q.slice(colon + 1).trim();
-          if (value) {if (field === 'risk') return lower((r.risk && r.risk.severity) || '').indexOf(value) >= 0 || lower((r.risk && r.risk.label) || '').indexOf(value) >= 0; if (field === 'review') return lower(r.reviewState || 'unreviewed').indexOf(value) >= 0; if (field === 'source') return lower(r.source || '').indexOf(value) >= 0;}
+          if (value) {
+            if (field === 'risk') return lower((r.risk && r.risk.severity) || '').indexOf(value) >= 0 || lower((r.risk && r.risk.label) || '').indexOf(value) >= 0;
+            if (field === 'review') return lower(r.reviewState || 'unreviewed').indexOf(value) >= 0;
+            if (field === 'source') return lower(r.source || '').indexOf(value) >= 0;
+          }
         }
         return lower(r.fileName).indexOf(q) >= 0
           || lower(r.language).indexOf(q) >= 0
@@ -320,9 +480,22 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
           || lower(r.preview).indexOf(q) >= 0
           || lower((r.risk && r.risk.label) || '').indexOf(q) >= 0;
       }
-      function matchesFilter(r) {if (filter === 'inbox') return needsReview(r); if (filter === 'risk') return r.risk && r.risk.severity === 'high'; if (filter === 'ai') return r.source === 'ai'; if (filter === 'paste') return r.source === 'paste'; return true;}
-      function visibleRecords() {var q = query.trim().toLowerCase(); return RECORDS.filter(function(r) { return matchesFilter(r) && matchesQuery(r, q); });}
-      function groupKeyFor(r) {if (group === 'file') return 'file:' + (r.filePath || r.fileName || 'unknown'); if (group === 'source') return 'source:' + (r.source || 'unknown'); return 'day:' + dayBucket(r.timestamp).key;}
+      function matchesFilter(r) {
+        if (filter === 'inbox') return needsReview(r);
+        if (filter === 'risk') return r.risk && r.risk.severity === 'high';
+        if (filter === 'ai') return r.source === 'ai';
+        if (filter === 'paste') return r.source === 'paste';
+        return true;
+      }
+      function visibleRecords() {
+        var q = query.trim().toLowerCase();
+        return RECORDS.filter(function(r) { return matchesFilter(r) && matchesQuery(r, q); });
+      }
+      function groupKeyFor(r) {
+        if (group === 'file') return 'file:' + (r.filePath || r.fileName || 'unknown');
+        if (group === 'source') return 'source:' + (r.source || 'unknown');
+        return 'day:' + dayBucket(r.timestamp).key;
+      }
       function groupsFor(records) {
         var map = new Map();
         records.forEach(function(r) {
@@ -363,7 +536,9 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
         text('chip-paste', STATS.paste || 0);
         var sub = visible.length === RECORDS.length ? RECORDS.length + ' captures' : visible.length + '/' + RECORDS.length;
         text('subtitle', sub);
-        Array.prototype.forEach.call(document.querySelectorAll('.chip'), function(btn) {btn.classList.toggle('active', btn.getAttribute('data-filter') === filter);});
+        Array.prototype.forEach.call(document.querySelectorAll('.chip'), function(btn) {
+          btn.classList.toggle('active', btn.getAttribute('data-filter') === filter);
+        });
       }
       function render() {
         var list = el('list'), empty = el('empty'), error = el('error');
@@ -371,9 +546,16 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
         var visible = visibleRecords();
         updateTop(visible);
         if (!list || !empty) return;
-        if (RECORDS.length === 0) {list.innerHTML = ''; empty.classList.remove('hidden'); return;}
+        if (RECORDS.length === 0) {
+          list.innerHTML = '';
+          empty.classList.remove('hidden');
+          return;
+        }
         empty.classList.add('hidden');
-        if (group === 'none') {list.innerHTML = visible.map(cardHtml).join('') || '<div class="state"><div class="mark">0</div><div class="title">No matches</div><div class="copy">Try All captures or clear the search.</div></div>'; return;}
+        if (group === 'none') {
+          list.innerHTML = visible.map(cardHtml).join('') || '<div class="state"><div class="mark">0</div><div class="title">No matches</div><div class="copy">Try All captures or clear the search.</div></div>';
+          return;
+        }
         var html = '';
         groupsFor(visible).forEach(function(entry) {
           var key = entry[0], value = entry[1], isCollapsed = collapsed.has(key);
@@ -400,28 +582,53 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
         }
       }
       function postCommand(command) { if (command) vscode.postMessage({ type: 'cmd', command: command }); }
+
       el('search').addEventListener('input', function(e) { try { query = e.target.value || ''; render(); } catch (err) { showError(err); } });
       el('group').addEventListener('change', function(e) { try { group = e.target.value || 'none'; collapsed.clear(); render(); } catch (err) { showError(err); } });
       el('moreBtn').addEventListener('click', function(e) { e.stopPropagation(); el('more').classList.toggle('open'); });
       document.addEventListener('click', function() { var more = el('more'); if (more) more.classList.remove('open'); });
-      Array.prototype.forEach.call(document.querySelectorAll('.chip'), function(btn) {btn.addEventListener('click', function() { try { filter = btn.getAttribute('data-filter') || 'all'; render(); } catch (err) { showError(err); } });});
-      Array.prototype.forEach.call(document.querySelectorAll('[data-cmd]'), function(btn) {btn.addEventListener('click', function(e) { e.stopPropagation(); postCommand(btn.getAttribute('data-cmd')); });});
+      Array.prototype.forEach.call(document.querySelectorAll('.chip'), function(btn) {
+        btn.addEventListener('click', function() { try { filter = btn.getAttribute('data-filter') || 'all'; render(); } catch (err) { showError(err); } });
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-cmd]'), function(btn) {
+        btn.addEventListener('click', function(e) { e.stopPropagation(); postCommand(btn.getAttribute('data-cmd')); });
+      });
       el('clearAll').addEventListener('click', function(e) { e.stopPropagation(); vscode.postMessage({ type: 'clearAll' }); });
       el('list').addEventListener('click', function(e) {
         try {
           var target = e.target && e.target.closest ? e.target : null;
           if (!target) return;
           var groupHead = target.closest('.group-head');
-          if (groupHead) {var k = groupHead.getAttribute('data-group'); if (collapsed.has(k)) collapsed.delete(k); else collapsed.add(k); render(); return;}
+          if (groupHead) {
+            var k = groupHead.getAttribute('data-group');
+            if (collapsed.has(k)) collapsed.delete(k); else collapsed.add(k);
+            render();
+            return;
+          }
           var card = target.closest('.card');
           if (!card) return;
           var id = card.getAttribute('data-id');
           var action = target.closest('[data-act]');
-          if (action) {e.stopPropagation(); var act = action.getAttribute('data-act'); vscode.postMessage({ type: act === 'open' ? 'open' : act, id: id }); return;}
+          if (action) {
+            e.stopPropagation();
+            var act = action.getAttribute('data-act');
+            vscode.postMessage({ type: act === 'open' ? 'open' : act, id: id });
+            return;
+          }
           vscode.postMessage({ type: 'open', id: id });
         } catch (err) { showError(err); }
       });
-      window.addEventListener('message', function(ev) {try {var msg = ev.data; if (!msg || msg.type !== 'data') return; RECORDS = Array.isArray(msg.records) ? msg.records : []; STATS = msg.stats || STATS; setServer(msg.server); render();} catch (err) { showError(err); }});
+      window.addEventListener('message', function(ev) {
+        try {
+          var msg = ev.data;
+          if (!msg || msg.type !== 'data') return;
+          RECORDS = Array.isArray(msg.records) ? msg.records : [];
+          STATS = msg.stats || STATS;
+          setServer(msg.server);
+          render();
+        } catch (err) { showError(err); }
+      });
+
       vscode.postMessage({ type: 'ready' });
     })();
   </script>

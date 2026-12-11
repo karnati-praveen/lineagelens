@@ -14,39 +14,88 @@ jobs:
       contents: read
       pull-requests: write
       checks: write
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
       - name: Get changed files
+        id: changed
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git diff --name-only origin/${{ github.base_ref }}...HEAD > /tmp/changed_files.txt
           else
             git diff --name-only HEAD~1...HEAD > /tmp/changed_files.txt || git diff --name-only HEAD > /tmp/changed_files.txt
           fi
+          echo "Changed files:"
+          cat /tmp/changed_files.txt
+
       - name: Run LineageLens risk check
         id: risk
         env:
           LINEAGELENS_API_KEY: ${{ secrets.LINEAGELENS_API_KEY }}
           LINEAGELENS_BACKEND_URL: ${{ vars.LINEAGELENS_BACKEND_URL || 'http://localhost:8787' }}
         run: |
-          FAILED=0; MAX_RISK=0; REPORT=""
+          FAILED=0
+          MAX_RISK=0
+          REPORT=""
+
           while IFS= read -r file; do
-            [ -n "$file" ] && [ -s "$file" ] || continue
-            case "$file" in *.py|*.js|*.ts|*.tsx|*.jsx|*.java|*.go|*.rs|*.rb|*.cs|*.cpp|*.c) ;; *) continue ;; esac
-            RESP=$(python3 -c 'import json,sys; print(json.dumps({"filePath":sys.argv[1],"code":open(sys.argv[1],errors="replace").read()}))' "$file" | \
-              curl -sf -X POST "${LINEAGELENS_BACKEND_URL%/}/github/check" -H "Content-Type: application/json" -H "X-API-Key: ${LINEAGELENS_API_KEY}" --data-binary @- 2>&1) || continue
-            RISK=$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(int(json.load(sys.stdin).get("riskScore",0)))' 2>/dev/null || echo 0)
-            PASSED=$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(str(json.load(sys.stdin).get("passed",True)).lower())' 2>/dev/null || echo true)
-            [ "$RISK" -gt "$MAX_RISK" ] 2>/dev/null && MAX_RISK=$RISK
-            if [ "$PASSED" = "false" ]; then FAILED=1; REPORT="${REPORT}\n❌ **${file}** — risk score: ${RISK}"
-            else REPORT="${REPORT}\n✅ **${file}** — risk score: ${RISK}"; fi
+            [ -z "$file" ] && continue
+            [ ! -f "$file" ] && continue
+
+            # Only check source code files
+            case "$file" in
+              *.py|*.js|*.ts|*.tsx|*.jsx|*.java|*.go|*.rs|*.rb|*.cs|*.cpp|*.c)
+                [ ! -s "$file" ] && continue
+
+                PAYLOAD=$(python3 - "$file" << 'PYEOF'
+          import json, sys
+          path = sys.argv[1]
+          with open(path, "r", encoding="utf-8", errors="replace") as fh:
+              code = fh.read()
+          print(json.dumps({"filePath": path, "code": code}))
+          PYEOF
+                )
+
+                RESPONSE=$(printf '%s' "$PAYLOAD" | curl -sf \
+                  -X POST "${LINEAGELENS_BACKEND_URL%/}/github/check" \
+                  -H "Content-Type: application/json" \
+                  -H "X-API-Key: ${LINEAGELENS_API_KEY}" \
+                  --data-binary @- \
+                  2>&1) || { echo "Warning: LineageLens check failed for $file (backend unreachable)"; continue; }
+
+                RISK=$(printf '%s' "$RESPONSE" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(int(d.get("riskScore",0)))' 2>/dev/null || echo "0")
+                PASSED=$(printf '%s' "$RESPONSE" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(str(d.get("passed",True)).lower())' 2>/dev/null || echo "true")
+
+                if [ "$RISK" -gt "$MAX_RISK" ] 2>/dev/null; then MAX_RISK=$RISK; fi
+
+                if [ "$PASSED" = "false" ]; then
+                  FAILED=1
+                  REPORT="${REPORT}\n❌ **${file}** — risk score: ${RISK}"
+                else
+                  REPORT="${REPORT}\n✅ **${file}** — risk score: ${RISK}"
+                fi
+                ;;
+            esac
           done < /tmp/changed_files.txt
+
           echo "max_risk=$MAX_RISK" >> "$GITHUB_OUTPUT"
           echo "failed=$FAILED" >> "$GITHUB_OUTPUT"
-          printf 'report<<LINEAGELENS_EOF\n%s\nLINEAGELENS_EOF\n' "$REPORT" >> "$GITHUB_OUTPUT"
-          [ "$FAILED" = "1" ] && { echo "::error::High-risk AI-generated code detected."; exit 1; } || true
+          {
+            echo "report<<LINEAGELENS_EOF"
+            printf "%s" "$REPORT"
+            echo ""
+            echo "LINEAGELENS_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$FAILED" = "1" ]; then
+            echo "::error::LineageLens risk check failed. High-risk AI-generated code detected."
+            exit 1
+          fi
+
       - name: Comment PR with risk summary
         if: github.event_name == 'pull_request' && always()
         uses: actions/github-script@v7
@@ -56,5 +105,23 @@ jobs:
           REPORT: ${{ steps.risk.outputs.report }}
         with:
           script: |
-            const body = `## LineageLens AI Risk Check ${process.env.FAILED === '1' ? '🔴 FAILED' : '🟢 PASSED'}\n**Max risk score in this PR:** ${process.env.MAX_RISK || '0'}/100\n\n${(process.env.REPORT || '').replace(/\\n/g, '\n').trim() || '_No source files changed_'}\n\n_Powered by [LineageLens](https://github.com/karnati-praveen/lineagelens)_`;
-            await github.rest.issues.createComment({ issue_number: context.issue.number, owner: context.repo.owner, repo: context.repo.repo, body });
+            const maxRisk = process.env.MAX_RISK || '0';
+            const failed = process.env.FAILED === '1';
+            const status = failed ? '🔴 FAILED' : '🟢 PASSED';
+            const report = (process.env.REPORT || '').replace(/\\n/g, '\n').trim() || '_No source files changed_';
+
+            const body = [
+              `## LineageLens AI Risk Check ${status}`,
+              `**Max risk score in this PR:** ${maxRisk}/100`,
+              '',
+              report,
+              '',
+              '_Powered by [LineageLens](https://github.com/karnati-praveen/lineagelens)_'
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body
+            });

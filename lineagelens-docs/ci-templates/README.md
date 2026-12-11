@@ -28,6 +28,7 @@ Install it automatically along with agent hooks via `npx lineagelens-cli init`.
 | [`lineagelens-annotate.yml`](lineagelens-annotate.yml) | [`scripts/lineagelens-annotate.mjs`](scripts/lineagelens-annotate.mjs) | Posts a PR comment summarizing AI-generated blocks found in changed files |
 | [`lineagelens-risk-check.yml`](lineagelens-risk-check.yml) | *(none)* | Scans changed source files via `POST /github/check` and comments max risk score |
 | [`pr-policy-check.yml`](pr-policy-check.yml) | *(none)* | Checks `/diff/file/{path}` for risk ≥ 80, creates a GitHub Check Run with file/line annotations, and comments on the PR |
+| [`provenance-review.yml`](provenance-review.yml) | [`scripts/provenance_pr_review.py`](scripts/provenance_pr_review.py) | Matches PR diffs to provenance UUIDs / file search and posts prompt + lineage excerpts |
 
 ## Installation in your repository
 
