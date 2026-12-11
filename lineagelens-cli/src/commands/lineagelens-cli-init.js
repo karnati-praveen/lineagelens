@@ -270,6 +270,10 @@ function installPrWorkflow(repoRoot, dryRun = false) {
   return { workflowPath: destPath, changed: true, alreadyExists: false };
 }
 
+function displayPath(root, target) {
+  return path.relative(root, target).split(path.sep).join('/');
+}
+
 /**
  * Execute `lineagelens init`.
  */
@@ -332,16 +336,16 @@ async function initCmd(opts = {}) {
     'Agent hooks:',
   ];
   for (const r of hookResults) {
-    const rel = path.relative(repoRoot, r.file) || r.file;
+    const rel = displayPath(repoRoot, r.file) || r.file;
     const status = r.changed ? (dryRun ? 'would add' : 'configured') : 'already configured';
     lines.push(`  • ${r.agent.padEnd(7)} ${rel} (${status})`);
   }
   if (gitResult) {
     lines.push('', 'Git notes provenance (refs/notes/agent-trace):');
     const hookStatus = gitResult.hookChanged ? (dryRun ? 'would install' : 'installed') : 'already installed';
-    lines.push(`  • post-commit hook: ${path.relative(repoRoot, gitResult.hookPath)} (${hookStatus})`);
+    lines.push(`  • post-commit hook: ${displayPath(repoRoot, gitResult.hookPath)} (${hookStatus})`);
     const pushStatus = gitResult.prePushChanged ? (dryRun ? 'would install' : 'installed') : 'already installed';
-    lines.push(`  • pre-push hook:    ${path.relative(repoRoot, gitResult.prePushPath)} (${pushStatus}, shares notes on every push)`);
+    lines.push(`  • pre-push hook:    ${displayPath(repoRoot, gitResult.prePushPath)} (${pushStatus}, shares notes on every push)`);
     if (gitResult.rewriteChanged) {
       lines.push(`  • notes.rewriteRef ${dryRun ? 'would be set' : 'set'} (notes survive amend and rebase)`);
     }
@@ -352,7 +356,7 @@ async function initCmd(opts = {}) {
   if (workflowResult) {
     lines.push('', 'Pull request review GitHub Action:');
     const wfStatus = workflowResult.changed ? (dryRun ? 'would create' : 'created') : 'already exists';
-    lines.push(`  • ${path.relative(repoRoot, workflowResult.workflowPath)} (${wfStatus})`);
+    lines.push(`  • ${displayPath(repoRoot, workflowResult.workflowPath)} (${wfStatus})`);
   }
   lines.push(
     '',
