@@ -24,6 +24,11 @@ from app.schemas.agent_actions import AgentActionItem, IngestAgentActionsRespons
 
 logger = logging.getLogger(__name__)
 
+# `rm <flags> /...` or `rm <flags> ~...`; the caller checks the flag letters
+# include both r and f. One linear pattern instead of the old alternation
+# that backtracked super-linearly on long flag strings.
+_RM_FLAGS_RE = re.compile(r"\brm\s+-([a-zA-Z]+)\s+[/~]")
+
 # Maximum JSON-serialised bytes for arguments stored per action.
 _ARGS_MAX_BYTES = 4096
 # Maximum string-value length before truncation inside arguments.
@@ -168,9 +173,9 @@ def flag_risky_action(
                 patterns.append("bash_process_sub")
                 _upgrade("high")
             # Mass deletion: rm -rf / or rm -rf ~ or rm -rf ./*
-            if re.search(
-                r"\brm\s+(-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*)\s+[/~]",
-                cmd, re.IGNORECASE,
+            if any(
+                "r" in flags.lower() and "f" in flags.lower()
+                for flags in _RM_FLAGS_RE.findall(cmd)
             ):
                 patterns.append("mass_delete")
                 _upgrade("high")

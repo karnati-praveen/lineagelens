@@ -26,6 +26,7 @@ import asyncio
 import json
 import os
 import random
+import re
 import statistics
 import sys
 import tempfile
@@ -152,7 +153,7 @@ async def seed(db_path: Path, n: int) -> None:
 
 
 def _dump_partial(args, results) -> None:
-    out_dir = ROOT / "bench" / "results"
+    out_dir = RESULTS_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / f"{args.label}.partial.json").write_text(json.dumps({"records": args.records, "results": results}, indent=2))
 
@@ -303,6 +304,24 @@ def ws_bench(args) -> dict:
     return {name: res}
 
 
+RESULTS_DIR = ROOT / "bench" / "results"
+
+
+def _label(value: str) -> str:
+    """argparse type: a bare run label, so results can't be written elsewhere."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", value) or ".." in value:
+        raise argparse.ArgumentTypeError("use letters, digits, '.', '_' or '-' (max 64)")
+    return value
+
+
+def _results_file(value: str) -> Path:
+    """argparse type: a previous run in bench/results, given as a label or a path to it."""
+    candidate = (Path(value) if value.endswith(".json") else RESULTS_DIR / f"{_label(value)}.json").resolve()
+    if candidate.parent != RESULTS_DIR.resolve():
+        raise argparse.ArgumentTypeError(f"must be a file in {RESULTS_DIR}")
+    return candidate
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--records", type=int, default=10000)
@@ -310,8 +329,9 @@ def main() -> None:
     ap.add_argument("--iters", type=int, default=25, help="requests per run for read scenarios")
     ap.add_argument("--ingest-iters", type=int, default=40, help="requests per run for ingest scenarios")
     ap.add_argument("--budget-s", type=float, default=4.0, help="max seconds of requests per run per scenario")
-    ap.add_argument("--label", default="run")
-    ap.add_argument("--compare", default=None, help="JSON from a previous run to diff against")
+    ap.add_argument("--label", type=_label, default="run")
+    ap.add_argument("--compare", type=_results_file, default=None,
+                    help="previous run in bench/results to diff against (label or path)")
     ap.add_argument("--reseed", action="store_true")
     ap.add_argument("--only", default="", help="comma-separated substrings of scenario names to run")
     ap.add_argument("--runs-slow", type=int, default=0, help="override --runs for scenarios whose warm-up exceeds --budget-s (0 = same)")
@@ -345,14 +365,14 @@ def main() -> None:
     if not args.no_ws and not args.only:
         results.update(ws_bench(args))
 
-    out_dir = ROOT / "bench" / "results"
+    out_dir = RESULTS_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"{args.label}.json"
     out.write_text(json.dumps({"records": args.records, "runs": args.runs, "results": results}, indent=2))
     print(f"\nwrote {out}")
 
     if args.compare:
-        base = json.loads(Path(args.compare).read_text())["results"]
+        base = json.loads(args.compare.read_text())["results"]
         print("\n| scenario | before (ms) | after (ms) | speed-up |\n|---|---:|---:|---:|")
         for name, r in results.items():
             b = base.get(name, {}).get("median_ms")

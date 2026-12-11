@@ -84,7 +84,8 @@ function parseApplyPatch(patchText) {
   };
 
   for (const raw of patchText.split(/\r?\n/)) {
-    const fileMatch = raw.match(/^\*\*\*\s+(?:Update|Add)\s+File:\s*(.+)$/);
+    // `\s*` then `\S`: disjoint tokens keep this linear on long lines.
+    const fileMatch = raw.match(/^\*\*\*\s+(?:Update|Add)\s+File:\s*(\S.*)$/);
     if (fileMatch) {
       flush();
       currentFile = fileMatch[1].trim();

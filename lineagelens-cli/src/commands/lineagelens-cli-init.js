@@ -197,7 +197,7 @@ function installHookSnippet(hookPath, snippet, marker, dryRun) {
   if (fs.existsSync(hookPath)) {
     const existing = fs.readFileSync(hookPath, 'utf8');
     if (marker.test(existing)) return false;
-    if (!dryRun) fs.writeFileSync(hookPath, existing.replace(/\s*$/, '') + '\n' + snippet, 'utf8');
+    if (!dryRun) fs.writeFileSync(hookPath, existing.trimEnd() + '\n' + snippet, 'utf8');
     return true;
   }
   if (!dryRun) {

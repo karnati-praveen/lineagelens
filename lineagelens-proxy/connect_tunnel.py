@@ -573,12 +573,14 @@ async def _handle_mitm_http_requests(
 
         sent_request = False
 
-        async def receive():
+        async def receive(_body: bytes = body):
+            # Bind this iteration's body now; a plain closure would see a later
+            # request's body if the keep-alive loop advanced first.
             nonlocal sent_request
             if sent_request:
                 return {"type": "http.disconnect"}
             sent_request = True
-            return {"type": "http.request", "body": body, "more_body": False}
+            return {"type": "http.request", "body": _body, "more_body": False}
 
         request = Request(scope, receive)
 
@@ -640,6 +642,24 @@ async def _handle_connect_client(
             pass
 
 
+def _open_relay_problem() -> "str | None":
+    """Return why the CONNECT tunnel would be an open relay, or None if safe."""
+    loopback_prefixes = ("127.", "::1")
+    is_loopback = PROXY_HOST in ("localhost",) or any(
+        PROXY_HOST.startswith(p) for p in loopback_prefixes
+    )
+    if is_loopback or PROXY_CONNECT_TOKEN:
+        return None
+    return (
+        "FATAL: PROXY_HOST is set to a non-loopback address "
+        f"({PROXY_HOST!r}) but PROXY_CONNECT_TOKEN is empty. "
+        "Binding without a token would create an open CONNECT relay "
+        "accessible to the network. "
+        "Either set PROXY_CONNECT_TOKEN or restrict PROXY_HOST to "
+        "127.0.0.1 (loopback)."
+    )
+
+
 def _assert_not_open_relay() -> None:
     """Abort startup if the proxy would be an unauthenticated open relay.
 
@@ -651,19 +671,9 @@ def _assert_not_open_relay() -> None:
     Containerized deployments set PROXY_HOST=0.0.0.0 so published ports are
     reachable; they MUST also configure PROXY_CONNECT_TOKEN (fail-closed).
     """
-    loopback_prefixes = ("127.", "::1")
-    is_loopback = PROXY_HOST in ("localhost",) or any(
-        PROXY_HOST.startswith(p) for p in loopback_prefixes
-    )
-    if not is_loopback and not PROXY_CONNECT_TOKEN:
-        raise SystemExit(
-            "FATAL: PROXY_HOST is set to a non-loopback address "
-            f"({PROXY_HOST!r}) but PROXY_CONNECT_TOKEN is empty. "
-            "Binding without a token would create an open CONNECT relay "
-            "accessible to the network. "
-            "Either set PROXY_CONNECT_TOKEN or restrict PROXY_HOST to "
-            "127.0.0.1 (loopback)."
-        )
+    problem = _open_relay_problem()
+    if problem:
+        raise SystemExit(problem)
 
 
 async def _run_connect_server() -> None:

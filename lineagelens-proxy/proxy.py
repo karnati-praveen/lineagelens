@@ -158,7 +158,7 @@ from adapters.gemini import (  # noqa: E402
     _resolve_gemini_pending_edits,
 )
 
-from connect_tunnel import _assert_not_open_relay, _run_connect_server  # noqa: E402
+from connect_tunnel import _open_relay_problem, _run_connect_server  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("lineagelens-proxy")
@@ -295,9 +295,20 @@ def extract_file_path(request_headers: dict, request_body: "dict | None") -> str
     return _extract_file_path_lower({k.lower(): v for k, v in request_headers.items()}, request_body)
 
 
+_PATH_SAFE_CHARS = "/:@!$&'()*+,;=-._~"
+
+
 def _sanitize_path(path: str) -> str:
-    """Normalise a proxy path to prevent directory traversal."""
-    return posixpath.normpath("/" + path).lstrip("/")
+    """Normalise a proxy path for use in the upstream URL.
+
+    ``normpath`` removes ``..`` segments so a request cannot climb above the
+    provider's base path. Re-encoding matters because Starlette hands us the
+    *decoded* path: without it, ``%3F`` / ``%23`` would become a real ``?`` /
+    ``#`` and rewrite the upstream query or fragment. ``:`` stays literal for
+    Gemini's ``models/x:streamGenerateContent``.
+    """
+    normalized = posixpath.normpath("/" + path).lstrip("/")
+    return urllib.parse.quote(normalized, safe=_PATH_SAFE_CHARS)
 
 
 def _fwd_headers(h) -> dict:
@@ -828,13 +839,11 @@ if __name__ == "__main__":
         # PROXY_PORT forwards solely to the configured provider upstreams. So a
         # missing PROXY_CONNECT_TOKEN on a non-loopback bind disables the tunnel
         # (fail closed) instead of taking down the whole proxy.
-        connect_enabled = True
-        try:
-            _assert_not_open_relay()
-        except SystemExit as exc:
-            connect_enabled = False
+        relay_problem = _open_relay_problem()
+        connect_enabled = relay_problem is None
+        if relay_problem:
             logger.error("%s CONNECT tunnel on port %d is DISABLED; the reverse proxy on port %d keeps serving.",
-                         exc, PROXY_CONNECT_PORT, PROXY_PORT)
+                         relay_problem, PROXY_CONNECT_PORT, PROXY_PORT)
 
         if _backend_url_points_to_proxy():
             logger.error(

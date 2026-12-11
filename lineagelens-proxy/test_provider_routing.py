@@ -251,3 +251,15 @@ def test_no_cross_contamination_openai_anthropic():
     assert "anthropic.com" not in url
     assert "googleapis.com" not in url
     assert "openai.com" in url
+
+
+def test_sanitized_path_cannot_rewrite_upstream_query_or_climb():
+    # Starlette passes the decoded path: %3F / %23 arrive as real ? / #.
+    p = _proxy_mod._sanitize_path("v1/messages?beta=x#frag")
+    url = _proxy_mod._build_upstream_url_for_provider("anthropic", p, "")
+    assert "?" not in url and "#" not in url
+    assert url.endswith("/v1/messages%3Fbeta=x%23frag")
+    assert _proxy_mod._sanitize_path("../../admin") == "admin"
+    # Gemini's ':' verb and ordinary paths are untouched.
+    assert _proxy_mod._sanitize_path("v1beta/models/gemini-2.5-pro:streamGenerateContent") == \
+        "v1beta/models/gemini-2.5-pro:streamGenerateContent"

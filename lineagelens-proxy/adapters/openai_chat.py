@@ -377,10 +377,13 @@ def _parse_unified_diff(text: str) -> list[dict]:
 
 
 _FENCE_RE = re.compile(r"```([^\n]*)\n(.*?)```", re.DOTALL)
+# Applied to a stripped line, and every quantifier is followed by a disjoint
+# token, so matching stays linear (no backtracking blow-up on long lines).
 _FILE_HINT_RE = re.compile(
-    r"^\s*(?:#|//|/\*|--|;|<!--)?\s*(?:file|path)\s*[:=]\s*(.+?)\s*(?:\*/|-->)?\s*$",
+    r"(?:#|//|/\*|--|;|<!--)?[ \t]*(?:file|path)[ \t]*[:=][ \t]*(\S.*)",
     re.IGNORECASE,
 )
+_COMMENT_CLOSERS = ("*/", "-->")
 _FENCE_INFO_PATH_RE = re.compile(r"(?:path|file)\s*=\s*([^\s]+)")
 _FENCE_TOK_RE = re.compile(r"[\w.\-/]+\.[A-Za-z0-9]{1,8}")
 
@@ -401,11 +404,15 @@ def _path_from_fence_info(info: str) -> str:
 
 def _path_from_first_line(code: str) -> str:
     """Extract a path from a leading `# file: app/foo.py` comment."""
-    first = code.splitlines()[0] if code else ""
-    m = _FILE_HINT_RE.match(first)
-    if m:
-        return m.group(1).strip().strip("`")
-    return ""
+    first = code.splitlines()[0].strip() if code else ""
+    m = _FILE_HINT_RE.fullmatch(first)
+    if not m:
+        return ""
+    value = m.group(1).rstrip()
+    for closer in _COMMENT_CLOSERS:
+        if value.endswith(closer):
+            value = value[: -len(closer)].rstrip()
+    return value.strip("`")
 
 
 def _parse_fenced_code_blocks(text: str) -> list[dict]:

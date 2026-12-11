@@ -46,3 +46,11 @@ def test_loopback_ipv6_no_token_ok(monkeypatch):
 def test_loopback_with_token_ok(monkeypatch):
     _patch("127.0.0.1", "s" * 32, monkeypatch)
     connect_tunnel._assert_not_open_relay()  # must not raise
+
+
+def test_open_relay_problem_reports_without_raising(monkeypatch):
+    # proxy._main uses this to disable only the tunnel, without catching SystemExit.
+    _patch("0.0.0.0", "", monkeypatch)
+    assert "PROXY_CONNECT_TOKEN is empty" in connect_tunnel._open_relay_problem()
+    _patch("0.0.0.0", "s" * 32, monkeypatch)
+    assert connect_tunnel._open_relay_problem() is None
