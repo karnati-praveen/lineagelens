@@ -12,7 +12,7 @@ from app.core.config import Settings
 
 logger = logging.getLogger(__name__)
 
-_CURRENT_ALEMBIC_HEAD = "202609090001"
+_CURRENT_ALEMBIC_HEAD = "202612040001"
 _SQLITE_PROVENANCE_COLUMNS = {
     "risk_score": "INTEGER",
     "token_count": "INTEGER",
@@ -26,6 +26,15 @@ _SQLITE_PROVENANCE_COLUMNS = {
 _SQLITE_PROVENANCE_INDEXES = (
     "CREATE INDEX IF NOT EXISTS ix_provenance_records_risk_score ON provenance_records (risk_score)",
     "CREATE INDEX IF NOT EXISTS ix_provenance_workspace_risk ON provenance_records (workspace_id, risk_score)",
+    "CREATE INDEX IF NOT EXISTS ix_provenance_workspace_user ON provenance_records (workspace_id, user_id)",
+    "CREATE INDEX IF NOT EXISTS ix_provenance_workspace_id_id ON provenance_records (workspace_id, id)",
+)
+_SQLITE_TAG_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS ix_tag_workspace_tag_record ON provenance_tags (workspace_id, tag, record_uuid)",
+)
+_SQLITE_REVIEW_QUEUE_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS ix_review_queue_workspace_status_record ON review_queue (workspace_id, status, record_uuid)",
+    "CREATE INDEX IF NOT EXISTS ix_review_queue_workspace_record ON review_queue (workspace_id, record_uuid)",
 )
 # Columns added to existing `policies` tables on legacy SQLite upgrades (PART 2 #12).
 _SQLITE_POLICY_COLUMNS = {
@@ -118,6 +127,14 @@ def _upgrade_sqlite_schema(connection) -> None:
 
     for statement in _SQLITE_PROVENANCE_INDEXES:
         connection.exec_driver_sql(statement)
+
+    table_names = set(inspector.get_table_names())
+    if "provenance_tags" in table_names:
+        for statement in _SQLITE_TAG_INDEXES:
+            connection.exec_driver_sql(statement)
+    if "review_queue" in table_names:
+        for statement in _SQLITE_REVIEW_QUEUE_INDEXES:
+            connection.exec_driver_sql(statement)
 
     if "policies" in inspector.get_table_names():
         policy_columns = {column["name"] for column in inspector.get_columns("policies")}

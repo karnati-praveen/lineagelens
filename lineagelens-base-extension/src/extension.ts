@@ -51,8 +51,8 @@ const execFileAsync = promisify(execFile);
  */
 async function getStagedFiles(cwd: string): Promise<string[] | null> {
   try {
-    const root = (await execFileAsync('git', ['rev-parse', '--show-toplevel'], { cwd })).stdout.trim();
-    const out = (await execFileAsync('git', ['diff', '--cached', '--name-only'], { cwd })).stdout;
+    const root = (await execFileAsync('git', ['rev-parse', '--show-toplevel'], { cwd, windowsHide: true })).stdout.trim();
+    const out = (await execFileAsync('git', ['diff', '--cached', '--name-only'], { cwd, windowsHide: true })).stdout;
     return out
       .split('\n')
       .map(s => s.trim())
@@ -82,6 +82,30 @@ function writeExportFile(fsPath: string, content: string): boolean {
       `LineageLens: Could not write ${fsPath} — check disk space and file permissions.`,
     );
     return false;
+  }
+}
+
+/** Write an export file, show confirmation, and offer to open it. */
+async function saveAndOfferOpen(uri: vscode.Uri, content: string, message: string): Promise<void> {
+  if (!writeExportFile(uri.fsPath, content)) { return; }
+  const open = await vscode.window.showInformationMessage(message, 'Open File');
+  if (open === 'Open File') {
+    Promise.resolve(vscode.workspace.openTextDocument(uri).then(doc => vscode.window.showTextDocument(doc))).catch(() => {});
+  }
+}
+
+/** Probe the local proxy health endpoint with a 1.5 s timeout. */
+async function isProxyHealthy(proxyHealthUrl: string): Promise<boolean> {
+  if (!proxyHealthUrl) { return false; }
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 1500);
+  try {
+    const resp = await fetch(proxyHealthUrl, { method: 'GET', signal: controller.signal });
+    return resp.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -333,7 +357,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(
     vscode.commands.registerCommand('lineagelens.refreshSidebar', () => {
       webviewProvider.refresh();
-      captureService.refreshStatusBar();
+      captureService.updateStatusBar();
     }),
   );
 
@@ -456,15 +480,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const { records, total } = redact
         ? redactRecords(store.getAll())
         : { records: store.getAll(), total: 0 };
-      if (!writeExportFile(uri.fsPath, JSON.stringify(records, null, 2))) { return; }
       const secretNote = total > 0 ? ` (${total} secret${total !== 1 ? 's' : ''} redacted)` : '';
-      const open = await vscode.window.showInformationMessage(
+      await saveAndOfferOpen(
+        uri,
+        JSON.stringify(records, null, 2),
         `LineageLens: Exported ${store.count} captures${secretNote}.`,
-        'Open File',
       );
-      if (open === 'Open File') {
-        Promise.resolve(vscode.workspace.openTextDocument(uri).then(doc => vscode.window.showTextDocument(doc))).catch(() => {});
-      }
     }),
   );
 
@@ -483,15 +504,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         ? redactRecords(store.getAll())
         : { records: store.getAll(), total: 0 };
       const jsonl = captureStoreTojsonl(records, workspaceId);
-      if (!writeExportFile(uri.fsPath, jsonl)) { return; }
       const secretNote = total > 0 ? ` (${total} secret${total !== 1 ? 's' : ''} redacted)` : '';
-      const open = await vscode.window.showInformationMessage(
+      await saveAndOfferOpen(
+        uri,
+        jsonl,
         `LineageLens: Exported ${store.count} captures as Agent Trace${secretNote}.`,
-        'Open File',
       );
-      if (open === 'Open File') {
-        Promise.resolve(vscode.workspace.openTextDocument(uri).then(doc => vscode.window.showTextDocument(doc))).catch(() => {});
-      }
     }),
   );
 
@@ -665,14 +683,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const cfg = vscode.workspace.getConfiguration('lineagelensBase');
       const workspaceId = cfg.get<string>('workspaceId', 'vscode-capture') || 'vscode-capture';
       const capsule = buildCapsule(records, workspaceId, new Date().toISOString());
-      if (!writeExportFile(uri.fsPath, JSON.stringify(capsule, null, 2))) { return; }
-      const open = await vscode.window.showInformationMessage(
+      await saveAndOfferOpen(
+        uri,
+        JSON.stringify(capsule, null, 2),
         `LineageLens: Exported evidence capsule — ${capsule.verification.summary}`,
-        'Open File',
       );
-      if (open === 'Open File') {
-        Promise.resolve(vscode.workspace.openTextDocument(uri).then(doc => vscode.window.showTextDocument(doc))).catch(() => {});
-      }
     }),
   );
 
@@ -682,18 +697,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const proxyHealthUrl = (cfg.get<string>('proxyHealthUrl', 'http://localhost:8788/proxy-health') ?? '').trim();
     const backendUrl = (cfg.get<string>('backendUrl', '') ?? '').trim();
 
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 1500);
-      const resp = await fetch(proxyHealthUrl, { method: 'GET', signal: controller.signal });
-      clearTimeout(timeoutId);
-      if (resp.ok) {
-        modeBar.text = '$(shield) LL: Power';
-        modeBar.tooltip = 'LineageLens Power Mode — proxy is running, full prompt + model capture active';
-        return;
-      }
-    } catch {
-      // proxy not reachable — fall through to Easy mode
+    if (await isProxyHealthy(proxyHealthUrl)) {
+      modeBar.text = '$(shield) LL: Power';
+      modeBar.tooltip = 'LineageLens Power Mode — proxy is running, full prompt + model capture active';
+      return;
     }
 
     if (backendUrl) {
@@ -719,13 +726,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const hasSeenHint = context.globalState.get<boolean>('lineagelens.proxyUpgradeHintShown', false);
     if (hasSeenHint) { return; }
 
-    try {
-      const proxyHealthUrl = (cfg.get<string>('proxyHealthUrl', 'http://localhost:8788/proxy-health') ?? '').trim();
-      const controller = new AbortController();
-      setTimeout(() => controller.abort(), 1500);
-      const resp = await fetch(proxyHealthUrl, { signal: controller.signal });
-      if (resp.ok) { return; }
-    } catch { /* proxy down — show the hint */ }
+    const proxyHealthUrl = (cfg.get<string>('proxyHealthUrl', 'http://localhost:8788/proxy-health') ?? '').trim();
+    if (await isProxyHealthy(proxyHealthUrl)) { return; }
 
     context.globalState.update('lineagelens.proxyUpgradeHintShown', true);
     const action = await vscode.window.showInformationMessage(
@@ -767,12 +769,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       await runBaseConnectWizard(context, undefined, opts);
     }),
     vscode.commands.registerCommand('lineagelensBase.disconnectServer', async () => {
-      await disconnectBaseServer(context);
-    }),
-    vscode.commands.registerCommand('lineagelens.connectToServer', async (opts?: import('./sync/connectWizard').BaseConnectWizardOptions) => {
-      await runBaseConnectWizard(context, undefined, opts);
-    }),
-    vscode.commands.registerCommand('lineagelens.disconnectServer', async () => {
       await disconnectBaseServer(context);
     }),
     vscode.window.registerUriHandler({

@@ -62,6 +62,23 @@ jobs:
             --allow-missing-repository \
             --out "../lineagelens-releases/base/lineagelens-base-${{ steps.version.outputs.VERSION }}.vsix"
 
+      # ── CLI: hooks + git notes + PR review ─────────────────────────────
+      # Shipped as a release asset with a stable name so
+      #   npm i -g https://github.com/<repo>/releases/latest/download/lineagelens-cli.tgz
+      # always installs the newest CLI, with or without the npm registry.
+      - name: Test and package CLI
+        working-directory: lineagelens-cli
+        run: |
+          VERSION="${{ steps.version.outputs.VERSION }}"
+          npm ci
+          git config --global user.email release@lineagelens.invalid
+          git config --global user.name "LineageLens release"
+          npm test
+          npm version --no-git-tag-version --allow-same-version "${VERSION}"
+          mkdir -p ../lineagelens-releases/cli
+          npm pack --pack-destination ../lineagelens-releases/cli
+          cp "../lineagelens-releases/cli/lineagelens-cli-${VERSION}.tgz" ../lineagelens-releases/cli/lineagelens-cli.tgz
+
       # ── Lite bundle ────────────────────────────────────────────────────
       - name: Bundle Lite
         run: |
@@ -145,11 +162,8 @@ jobs:
           cp lineagelens-docs/shipping-modes.md       "${BUNDLE}/lineagelens-docs/"
           cp lineagelens-docs/lightweight-adapters.md "${BUNDLE}/lineagelens-docs/"
 
-          # GitHub Actions workflows (user drops into their own .github/workflows/)
-          cp .github/workflows/lineagelens-annotate.yml  "${BUNDLE}/lineagelens-github-actions/"
-          cp .github/workflows/lineagelens-risk-check.yml "${BUNDLE}/lineagelens-github-actions/"
-          cp .github/workflows/pr-policy-check.yml       "${BUNDLE}/lineagelens-github-actions/"
-          cp .github/workflows/provenance-review.yml     "${BUNDLE}/lineagelens-github-actions/"
+          # GitHub Actions workflow templates (user drops into their own .github/)
+          cp -r lineagelens-docs/ci-templates/. "${BUNDLE}/lineagelens-github-actions/"
 
           # README and scripts
           cp README.md                                      "${BUNDLE}/README.md"
@@ -206,11 +220,8 @@ jobs:
           cp lineagelens-docs/shipping-modes.md       "${BUNDLE}/lineagelens-docs/"
           cp lineagelens-docs/lightweight-adapters.md "${BUNDLE}/lineagelens-docs/"
 
-          # GitHub Actions workflows (user drops into their own .github/workflows/)
-          cp .github/workflows/lineagelens-annotate.yml   "${BUNDLE}/lineagelens-github-actions/"
-          cp .github/workflows/lineagelens-risk-check.yml "${BUNDLE}/lineagelens-github-actions/"
-          cp .github/workflows/pr-policy-check.yml        "${BUNDLE}/lineagelens-github-actions/"
-          cp .github/workflows/provenance-review.yml      "${BUNDLE}/lineagelens-github-actions/"
+          # GitHub Actions workflow templates (user drops into their own .github/)
+          cp -r lineagelens-docs/ci-templates/. "${BUNDLE}/lineagelens-github-actions/"
 
           # README and scripts
           cp README.md                                     "${BUNDLE}/README.md"
@@ -278,7 +289,7 @@ jobs:
           cd lineagelens-releases
           # Relative paths so the published SHA256SUMS.txt verifies with a plain
           #   `sha256sum -c SHA256SUMS.txt` from the download directory layout.
-          find . -type f \( -name '*.vsix' -o -name '*.zip' -o -name '*.json' \) | sort \
+          find . -type f \( -name '*.vsix' -o -name '*.zip' -o -name '*.json' -o -name '*.tgz' \) | sort \
             | xargs sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -303,6 +314,7 @@ jobs:
         with:
           subject-path: |
             lineagelens-releases/base/*.vsix
+            lineagelens-releases/cli/*.tgz
             lineagelens-releases/lite/*.zip
             lineagelens-releases/plus/*.zip
             lineagelens-releases/max/*.zip
@@ -330,7 +342,9 @@ jobs:
 
           ASSETS=(
             "lineagelens-releases/base/lineagelens-base-${VERSION}.vsix#Base VS Code Extension (.vsix)"
-            "lineagelens-releases/lite/lineagelens-lite-${VERSION}.zip#Lite Bundle — SQLite, single container (.zip)"
+            "lineagelens-releases/cli/lineagelens-cli.tgz#CLI: npm i -g <this URL>, then lineagelens init"
+            "lineagelens-releases/cli/lineagelens-cli-${VERSION}.tgz#CLI ${VERSION} (pinned)"
+            "lineagelens-releases/lite/lineagelens-lite-${VERSION}.zip#Lite Bundle — SQLite, backend + proxy (.zip)"
             "lineagelens-releases/plus/lineagelens-plus-${VERSION}.zip#Plus Bundle — PostgreSQL, full governance (.zip)"
             "lineagelens-releases/max/lineagelens-max-${VERSION}.zip#Max Bundle — PostgreSQL + Neo4j, graph lineage (.zip)"
             "lineagelens-releases/verifier/lineagelens-verifier-${VERSION}.zip#Standalone offline Evidence Capsule verifier (.zip)"
@@ -349,3 +363,26 @@ jobs:
             --title "LineageLens v${VERSION}" \
             --generate-notes \
             "${ASSETS[@]}"
+
+      # The PR review Action is referenced as karnati-praveen/lineagelens/lineagelens-cli@v<major>.
+      # Keep that moving major tag pointed at the newest release.
+      - name: Move major-version tag for the GitHub Action
+        run: |
+          MAJOR="v${GITHUB_REF_NAME#v}"; MAJOR="${MAJOR%%.*}"
+          git tag -f "${MAJOR}" "${GITHUB_SHA}"
+          git push -f origin "refs/tags/${MAJOR}"
+
+      # Optional: publish to the npm registry once an NPM_TOKEN secret exists.
+      # Until then the release asset above is the install path.
+      - name: Publish CLI to npm
+        continue-on-error: true
+        working-directory: lineagelens-cli
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "${NPM_TOKEN}" ]; then
+            echo "::notice title=npm::NPM_TOKEN not set; skipping npm publish (release asset is the install path)."
+            exit 0
+          fi
+          echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > ~/.npmrc
+          npm publish --access public --provenance

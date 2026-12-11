@@ -14,6 +14,11 @@ const fs = require('fs');
 const path = require('path');
 
 const { normalizeRecords } = require('./lineagelens-cli-blame-engine');
+const {
+  findGitContext,
+  readNotesDocs,
+  readPendingTraces,
+} = require('../git/lineagelens-cli-git-notes');
 
 function loadRecordsFromFile(inputPath) {
   const raw = fs.readFileSync(inputPath, 'utf-8');
@@ -124,8 +129,28 @@ async function loadRecords(opts, filePathFilter = null) {
     }
     return loadRecordsFromBackend(backendUrl, token, workspace, filePathFilter, extraSearchParams);
   }
+
+  // Zero-config fallback: read Agent Trace entries from local git notes + pending hook traces.
+  const gitCtx = findGitContext(filePathFilter || process.cwd());
+  if (gitCtx) {
+    const docs = [
+      ...readNotesDocs(gitCtx.repoRoot),
+      ...readPendingTraces(gitCtx.gitDir),
+    ];
+    if (docs.length > 0) {
+      const jsonl = docs.map((d) => JSON.stringify(d)).join('\n');
+      const normalized = normalizeRecords(jsonl);
+      return {
+        records: normalized.records,
+        format: 'git-notes',
+        warnings: [],
+      };
+    }
+  }
+
   throw new Error(
     'No record source. Either:\n' +
+    '  npx lineagelens init        (capture via agent hooks into git notes)\n' +
     '  --input <captures.json>     (VS Code extension: "LineageLens: Export JSON")\n' +
     '  --input <trace.jsonl>       (Agent Trace export)\n' +
     '  --url <backend> --token <jwt> --workspace <id>   (or LINEAGELENS_URL / LINEAGELENS_TOKEN / LINEAGELENS_WORKSPACE)',

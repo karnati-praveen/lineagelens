@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { CaptureStore, CaptureSource, ReviewState } from './store';
+import { getNonce, buildWebviewCsp } from './webviewUtils';
 
 interface CardData {
   id: string;
@@ -37,13 +38,6 @@ function firstMeaningfulLine(code: string): string {
     if (t) { return t.slice(0, 140); }
   }
   return '';
-}
-
-function getNonce(): string {
-  let text = '';
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  for (let i = 0; i < 24; i++) { text += chars.charAt(Math.floor(Math.random() * chars.length)); }
-  return text;
 }
 
 export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
@@ -161,11 +155,7 @@ export class CaptureWebviewProvider implements vscode.WebviewViewProvider {
 
   private html(webview: vscode.Webview): string {
     const nonce = getNonce();
-    const csp = [
-      `default-src 'none'`,
-      `style-src ${webview.cspSource} 'unsafe-inline'`,
-      `script-src 'nonce-${nonce}'`,
-    ].join('; ');
+    const csp = buildWebviewCsp(webview, nonce);
 
     return `<!DOCTYPE html>
 <html lang="en">

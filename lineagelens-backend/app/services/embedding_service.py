@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 from urllib import error as url_error
 from urllib import request as url_request
 
+from app.core.outbound_http import open_http
+
 if TYPE_CHECKING:
     from app.core.config import Settings
 
@@ -17,7 +19,6 @@ logger = logging.getLogger(__name__)
 # hash vectors returns arbitrary neighbours. PART 3 #18: never present that as
 # semantic search; callers must check semantic_provider_active() and surface
 # `semantic_search_unavailable` instead of faking quality.
-_SEMANTIC_PROVIDERS = frozenset({"openai", "local"})
 
 SEMANTIC_UNAVAILABLE_WARNING = (
     "semantic_search_unavailable: no semantic embedding provider is configured "
@@ -158,9 +159,9 @@ def _call_embedding_sync(
     )
 
     try:
-        with url_request.urlopen(req, timeout=10) as resp:
+        with open_http(req, timeout=10) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
-    except (url_error.URLError, TimeoutError, json.JSONDecodeError):
+    except (url_error.URLError, TimeoutError, json.JSONDecodeError, ValueError):
         return None
 
     try:

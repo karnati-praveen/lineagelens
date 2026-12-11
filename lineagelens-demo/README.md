@@ -11,27 +11,12 @@ The **source** is committed (CI renders it via `.github/workflows/demo-video.yml
 `out/`, `node_modules/`, and real screen recordings stay gitignored. This is a
 build tool for producing video, not part of the shipped product.
 
-## The rule this project follows
+## Data snapshot
 
-**Every number on screen comes from a real `lineagelens scan` run.** Nothing is
-typed by hand into a slide. `src/data/scan-result.json` is a captured snapshot of
-actual CLI output, and the compositions read from it. If the snapshot changes,
-the video changes.
-
-Regenerate it against this repo:
-
-```bash
-npm run capture
-```
-
-Or against any other repo:
-
-```bash
-node scripts/capture-scan.js ../some-other-repo
-```
-
-The script refuses to write a snapshot with zero AI-attributed lines, so the
-demo can never show an empty result dressed up as a finding.
+`src/data/scan-result.json` is a frozen historical snapshot used by the marketing
+and walkthrough Remotion compositions so every figure rendered on screen stays
+reproducible across CI runs. (The older `scan` CLI subcommand has been replaced
+by `lineagelens report`, so the stale `capture-scan.js` helper was removed.)
 
 ## Commands
 
@@ -72,7 +57,6 @@ the final cut locally or commit the clips if you accept the repo-size cost.
 | `src/components/CodeBlame.tsx` | Code pane with the human gutter and the AI gutter |
 | `src/components/primitives.tsx` | Reveal, Kicker, Headline, CountUp, Bar, Panel, Scene |
 | `src/theme.ts` | Colour and type scale |
-| `scripts/capture-scan.js` | Regenerates the scan snapshot from the real CLI |
 | `RECORDINGS.md` | Shot list for the three real-recorded clips |
 
 ## Layout note

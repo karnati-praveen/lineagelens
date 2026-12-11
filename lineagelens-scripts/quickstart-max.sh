@@ -12,7 +12,14 @@ CYAN='\033[0;36m'
 RESET='\033[0m'
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEPLOY_DIR="$SCRIPT_DIR/lineagelens-deploy"
+if [[ -d "$SCRIPT_DIR/lineagelens-deploy" ]]; then
+    DEPLOY_DIR="$SCRIPT_DIR/lineagelens-deploy"
+elif [[ -d "$(dirname "$SCRIPT_DIR")/lineagelens-deploy" ]]; then
+    DEPLOY_DIR="$(dirname "$SCRIPT_DIR")/lineagelens-deploy"
+else
+    echo -e "\n  ${RED}✗  ERROR:${RESET} Cannot find lineagelens-deploy directory next to $SCRIPT_DIR or its parent.\n" >&2
+    exit 1
+fi
 ENV_FILE="$DEPLOY_DIR/.env"
 COMPOSE_FILE="$DEPLOY_DIR/docker-compose.max.yml"
 PROJECT_NAME="lineagelens-max"
@@ -82,22 +89,27 @@ for PORT in 5432 8787 8788 7474 7687; do
     fi
 done
 
-# c) Remove this project's Postgres AND Neo4j volumes so both DBs init cleanly.
+# c) Remove this project's Postgres AND Neo4j volumes ONLY on first init (when no .env exists).
 #    Neo4j bakes credentials into the volume on first boot and ignores NEO4J_AUTH
-#    on subsequent starts — stale volumes cause auth failures with a new password.
-for VOL in \
-    "${PROJECT_NAME}_postgres_enterprise_data" \
-    "${PROJECT_NAME}_neo4j_enterprise_data" \
-    "${PROJECT_NAME}_neo4j_enterprise_logs" \
-    "lineagelens-max_postgres_enterprise_data" \
-    "lineagelens-max_neo4j_enterprise_data" \
-    "lineagelens-max_neo4j_enterprise_logs"; do
-    if docker volume ls -q 2>/dev/null | grep -qx "$VOL"; then
-        info "Removing stale volume: $VOL"
-        docker volume rm "$VOL" >/dev/null 2>&1 || true
-        ok "Removed: $VOL"
-    fi
-done
+#    on subsequent starts — stale volumes from an unconfigured run would fail auth,
+#    while existing .env re-runs must preserve user data.
+if [[ ! -f "$ENV_FILE" ]]; then
+    for VOL in \
+        "${PROJECT_NAME}_postgres_enterprise_data" \
+        "${PROJECT_NAME}_neo4j_enterprise_data" \
+        "${PROJECT_NAME}_neo4j_enterprise_logs" \
+        "lineagelens-max_postgres_enterprise_data" \
+        "lineagelens-max_neo4j_enterprise_data" \
+        "lineagelens-max_neo4j_enterprise_logs"; do
+        if docker volume ls -q 2>/dev/null | grep -qx "$VOL"; then
+            info "Removing stale volume from prior unconfigured run: $VOL"
+            docker volume rm "$VOL" >/dev/null 2>&1 || true
+            ok "Removed: $VOL"
+        fi
+    done
+else
+    info "Existing .env found — preserving Postgres and Neo4j data volumes."
+fi
 
 ok "Port and volume checks passed."
 
@@ -281,7 +293,7 @@ echo -e "  ${BOLD}Or register via API:${RESET}"
 echo ""
 echo -e "  ${YELLOW}\$${RESET}  curl -s -X POST $BACKEND_URL/auth/register \\"
 echo       "       -H 'Content-Type: application/json' \\"
-echo       "       -d '{\"username\":\"admin\",\"password\":\"YourPassword123!\",\"workspace_id\":\"my-workspace\"}' \\"
+echo       "       -d '{\"username\":\"admin\",\"password\":\"YourPassword123!\",\"workspaceId\":\"my-workspace\"}' \\"
 echo       "       | python3 -m json.tool"
 echo ""
 echo -e "  ${BOLD}── Proxy setup ───────────────────────────────────────────────────${RESET}"

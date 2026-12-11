@@ -1,5 +1,6 @@
 import {
   parseGitContext,
+  parsePorcelainV2Branch,
   captureGitContext,
   GIT_UNAVAILABLE,
   GitRunner,
@@ -38,4 +39,13 @@ test('captureGitContext parses output from an injected runner', async () => {
 test('captureGitContext degrades cleanly when git throws (missing/not a repo)', async () => {
   const run: GitRunner = async () => { throw new Error('git not found'); };
   await expect(captureGitContext('/nope', run)).resolves.toEqual(GIT_UNAVAILABLE);
+});
+
+test('parsePorcelainV2Branch parses normal, dirty, detached, and unborn repos', () => {
+  expect(parsePorcelainV2Branch('# branch.oid abc123\n# branch.head main\n')).toEqual({
+    available: true, branch: 'main', commit: 'abc123', dirty: false,
+  });
+  expect(parsePorcelainV2Branch('# branch.oid (initial)\n# branch.head (detached)\n1 .M N... 100644 100644 100644 0 0 file.ts\n')).toEqual({
+    available: true, branch: 'HEAD', commit: null, dirty: true,
+  });
 });

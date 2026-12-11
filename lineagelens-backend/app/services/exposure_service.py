@@ -3,13 +3,12 @@ from __future__ import annotations
 """Service logic for AI Change Exposure Exchange (OpenVEX & OSV)."""
 
 from datetime import datetime, timezone
-from typing import Any
 import uuid
 
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import RecallCampaign, ProvenanceRecord
+from app.db.models import RecallCampaign
 from app.schemas.exposure import (
     OPENVEX_CONTEXT,
     OSV_SCHEMA_VERSION,
@@ -136,7 +135,7 @@ async def build_osv_advisory(
             details=f"LineageLens identified {c.matched_count} code insertions matching recall criteria {c.criteria_json}. Status is currently {c.status}.",
             affected=affected_items,
             references=[
-                OSVReference(type="ADVISORY", url=f"/api/v1/recall/{c.id}")
+                OSVReference(type="ADVISORY", url=f"/recall/{c.id}")
             ],
         )
         osv_docs.append(doc)

@@ -107,12 +107,26 @@ class _FakeResponse:
 def test_tsa_backend_success(monkeypatch):
     import app.services.witness_service as ws
 
-    monkeypatch.setattr(ws.url_request, "urlopen", lambda req, timeout: _FakeResponse(b"fake-token-bytes"))
+    # A *granted* RFC 3161 TimeStampResp: SEQUENCE { SEQUENCE { INTEGER 0 }, token }.
+    # (This test used to feed arbitrary bytes and expect "witnessed"; a TSA that
+    # refuses still answers HTTP 200 with a body, so the PKIStatus must be read.)
+    granted = bytes.fromhex("3011" "3003020100" "300a" + "fake-token".encode().hex())
+    monkeypatch.setattr(ws.url_request, "urlopen", lambda req, timeout: _FakeResponse(granted))
     settings = _settings(tsa_url="http://tsa.example")
 
     receipt = asyncio.run(RFC3161TSABackend().publish("ab" * 32, settings=settings))
     assert receipt.status == STATUS_WITNESSED
     assert receipt.external_ref is not None
+
+
+def test_tsa_backend_refuses_unparseable_or_rejecting_response(monkeypatch):
+    import app.services.witness_service as ws
+
+    rejected = bytes.fromhex("3005" "3003020102")  # PKIStatus 2 = rejection
+    for body in (b"fake-token-bytes", rejected):
+        monkeypatch.setattr(ws.url_request, "urlopen", lambda req, timeout, b=body: _FakeResponse(b))
+        receipt = asyncio.run(RFC3161TSABackend().publish("ab" * 32, settings=_settings(tsa_url="http://tsa.example")))
+        assert receipt.status == STATUS_FAILED
 
 
 def test_tsa_backend_network_failure(monkeypatch):

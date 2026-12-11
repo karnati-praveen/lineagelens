@@ -218,7 +218,7 @@ The proxy intercepts traffic between your AI tools and the API provider.
 
 ```bash
 # Proxy health
-curl -s http://localhost:8788/health
+curl -s http://localhost:8788/proxy-health
 
 # ── Claude Code (uses its own config — export does NOT work) ──────────
 claude config set apiBaseUrl http://localhost:8788
@@ -310,7 +310,7 @@ curl -s http://localhost:8787/health | python3 -m json.tool
 # Expect: "productMode": "plus"
 
 # Proxy health
-curl -s http://localhost:8788/health
+curl -s http://localhost:8788/proxy-health
 
 # Run automated debug script
 bash debug.sh
@@ -546,7 +546,7 @@ docker logs lineagelens-plus-backend 2>&1 | grep -i alembic
 
 ```bash
 # 1. Is proxy running?
-curl -s http://localhost:8788/health
+curl -s http://localhost:8788/proxy-health
 
 # 2. Is PROXY_INGEST_TOKEN set?
 grep PROXY_INGEST_TOKEN lineagelens-deploy/.env
@@ -698,12 +698,16 @@ Once connected, the AI assistant can call:
 
 | Tool | What it does |
 |------|-------------|
-| `search_provenance(query)` | Full-text keyword search for AI-generated code |
+| `search_provenance(query)` | Keyword search for AI-generated code (filters: `model_family`, `category`, `review_status`, `date_from`, `date_to`) |
 | `get_record(uuid)` | Full metadata for a specific provenance record |
 | `get_insights()` | Governance dashboard — risk scores, compliance, totals |
 | `explain_record(uuid)` | Plain-English explanation of why the code was generated |
 | `list_recent(limit)` | Most recently captured AI insertions |
 | `check_file_risk(file_path)` | Risk breakdown and model usage for a specific file |
+| `usage_report(date_from, date_to)` | Workspace AI usage summary report |
+| `list_workspaces()` | Workspaces accessible to the current user |
+| `list_incidents(limit)` | Recent production incidents tracked in LineageLens |
+| `get_incident_provenance(incident_uuid)` | AI-generated code involved in a production incident |
 
 ### Windows (PowerShell) environment setup
 
@@ -712,7 +716,7 @@ $env:LINEAGELENS_USERNAME = "admin"
 $env:LINEAGELENS_PASSWORD = "yourpassword"
 $env:LINEAGELENS_BACKEND_URL = "http://localhost:8787"
 cd lineagelens-mcp
-python server.py
+python lineagelens-mcp.py
 ```
 
 ### Verify the MCP server can reach the backend
@@ -725,11 +729,11 @@ curl -s http://localhost:8787/health | python3 -m json.tool
 ### Troubleshooting MCP
 
 **"Authentication required" on startup**
-- `LINEAGELENS_USERNAME` and `LINEAGELENS_PASSWORD` (or `LINEAGELENS_ACCESS_TOKEN`) must be set before starting the server.
+- `LINEAGELENS_API_KEY`, `LINEAGELENS_ACCESS_TOKEN`, or `LINEAGELENS_USERNAME` + `LINEAGELENS_PASSWORD` must be set before starting the server.
 
 **"Backend returned 401"**
 - Token expired. Restart the MCP server process — it will re-login automatically.
-- Or re-obtain the token: `lineagelens login` and update `LINEAGELENS_ACCESS_TOKEN`.
+- Or re-obtain the token via `POST /auth/login` (or mint a fresh `LINEAGELENS_API_KEY` in the dashboard) and update your MCP env.
 
 **"Backend returned 403"**
 - The user account does not have access to this workspace.

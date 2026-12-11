@@ -35,15 +35,17 @@ export function enqueueEntry(
   } else {
     next = [...entries, entry];
   }
-  if (next.length > max) {
-    next = next.slice(next.length - max);
+  const limit = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : MAX_OUTBOX;
+  if (next.length > limit) {
+    next = next.slice(next.length - limit);
   }
   return next;
 }
 
 /** Exponential backoff with a ceiling. `attempts` is 1 after the first failure. */
 export function backoffDelay(attempts: number, base = RETRY_BASE_MS, max = RETRY_MAX_MS): number {
-  return Math.min(base * Math.pow(2, Math.max(0, attempts - 1)), max);
+  const n = Number.isFinite(attempts) ? Math.max(0, attempts - 1) : 0;
+  return Math.min(base * Math.pow(2, n), max);
 }
 
 /** Entries whose nextRetryAt has passed. */

@@ -13,28 +13,28 @@
  */
 
 import { CaptureRecord } from '../store';
-import { sha256Hex, canonicalJson } from './hash';
+import { sha256Hex } from './hash';
 
 /** Sentinel prevHash for the first record in the chain. */
 export const GENESIS_HASH = '0'.repeat(64);
 
-/** The immutable subset of a record that the chain protects. */
-function chainCore(record: CaptureRecord): Record<string, unknown> {
-  return {
-    id: record.id,
-    timestamp: record.timestamp,
+/**
+ * Compute the event hash for a record given its predecessor's hash.
+ * Keys are serialized directly in sorted order so we match canonicalJson(chainCore(record))
+ * without allocating intermediate sorted objects on every add/verify.
+ */
+export function eventHashFor(record: CaptureRecord, prevHash: string): string {
+  const coreJson = JSON.stringify({
+    endLine: record.endLine ?? null,
     filePath: record.filePath,
-    language: record.language,
+    id: record.id,
     insertedCode: record.insertedCode,
+    language: record.language,
     linesAdded: record.linesAdded,
     startLine: record.startLine ?? null,
-    endLine: record.endLine ?? null,
-  };
-}
-
-/** Compute the event hash for a record given its predecessor's hash. */
-export function eventHashFor(record: CaptureRecord, prevHash: string): string {
-  return sha256Hex(canonicalJson(chainCore(record)) + prevHash);
+    timestamp: record.timestamp,
+  });
+  return sha256Hex(coreJson + prevHash);
 }
 
 /**

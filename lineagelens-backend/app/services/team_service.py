@@ -2,7 +2,37 @@ from __future__ import annotations
 
 from typing import Any
 
+from fastapi import HTTPException, status
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.schemas.team import TeamMemberStats
+
+
+async def ensure_seat_available(session: AsyncSession, settings: Any) -> None:
+    """Enforce the licensed seat cap (``entitlement.seats``) before adding a user.
+
+    Only a *valid signed license* with a non-zero seat count imposes a cap
+    (0 == unlimited). The unlicensed free default carries ``seats=1`` as a
+    marketing figure but is not enforced here: self-hosted team mode without a
+    license has always allowed multiple users, and silently locking an
+    unlicensed installation out of inviting anyone would be a regression.
+    Seats are counted instance-wide (active accounts), because a license is
+    issued per installation, not per workspace.
+    """
+    entitlement = settings.entitlement
+    if not entitlement.licensed or entitlement.seats <= 0:
+        return
+    from app.db.models import UserAccount  # local import: avoid circular import
+
+    active = await session.scalar(
+        select(func.count()).select_from(UserAccount).where(UserAccount.is_active.is_(True))
+    )
+    if (active or 0) >= entitlement.seats:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=f"Licensed seat limit reached ({entitlement.seats} seats). Deactivate a user or upgrade the license.",
+        )
 
 
 def build_team_member_stats(

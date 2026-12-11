@@ -20,6 +20,11 @@ provenance records onto the *current* contents of a file and attributes each lin
 ## Usage
 
 ```bash
+# Hooks + git notes (zero config — automatically reads refs/notes/agent-trace):
+lineagelens blame src/users.py
+lineagelens report .
+lineagelens pr-review --base origin/main --head HEAD
+
 # Base tier — no backend. Run "LineageLens: Export JSON" in VS Code first:
 lineagelens blame src/users.py --input captures.json
 

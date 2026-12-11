@@ -10,9 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.attestation import SignedAttestation, get_public_key_hex, verify_attestation
+from app.core.attestation import SignedAttestation, get_public_key_hex, verify_attestation_with_db_registry
 from app.core.mode_guard import require_non_solo, require_plan
-from app.core.security import AuthContext, ensure_workspace_scope, get_current_auth_context, require_admin
+from app.core.security import AuthContext, get_current_auth_context, require_admin
 from app.db.models import Attestation, IndemnityCertificate, IndemnityPolicy
 from app.db.session import get_db_session
 from app.services.indemnity_service import issue_certificate
@@ -255,7 +255,8 @@ async def verify_certificate(
         signature=att.signature,
         public_key_id=att.public_key_id,
     )
-    valid = verify_attestation(signed)
+    verdict = await verify_attestation_with_db_registry(session, signed)
+    valid = verdict["valid"]
     expired = bool(cert.expires_at and cert.expires_at < datetime.now(tz=UTC))
 
     return {
@@ -270,7 +271,8 @@ async def verify_certificate(
         "scopeRef": cert.scope_ref,
         "attestationId": str(att.public_ref),
         "publicKeyId": att.public_key_id,
-        "publicKeyHex": get_public_key_hex(),
+        "publicKeyHex": verdict["publicKeyHex"] or get_public_key_hex(),
+        "keyStatus": verdict["keyStatus"],
         "expiresAt": cert.expires_at.isoformat() if cert.expires_at else None,
         "createdAt": cert.created_at.isoformat(),
     }

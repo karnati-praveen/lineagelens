@@ -47,16 +47,48 @@ export function parseGitContext(branchOut: string, commitOut: string, statusOut:
   };
 }
 
+/** Pure: parse `git status --porcelain=v2 --branch` output into a GitContext. */
+export function parsePorcelainV2Branch(output: string): GitContext {
+  let branch: string | null = null;
+  let commit: string | null = null;
+  let dirty = false;
+
+  for (const rawLine of output.split(/\r?\n/)) {
+    if (!rawLine) { continue; }
+    if (rawLine.startsWith('# branch.oid ')) {
+      const oid = rawLine.slice('# branch.oid '.length).trim();
+      commit = oid && oid !== '(initial)' ? oid : null;
+    } else if (rawLine.startsWith('# branch.head ')) {
+      const head = rawLine.slice('# branch.head '.length).trim();
+      branch = !head ? null : head === '(detached)' ? 'HEAD' : head;
+    } else if (!rawLine.startsWith('#')) {
+      dirty = true;
+    }
+  }
+
+  return { available: true, branch, commit, dirty };
+}
+
 /** Resolve the git context for `cwd`, degrading to GIT_UNAVAILABLE on any error. */
 export async function captureGitContext(
   cwd: string,
-  run: GitRunner = defaultRunner(cwd),
+  run?: GitRunner,
 ): Promise<GitContext> {
   try {
-    const branch = await run(['rev-parse', '--abbrev-ref', 'HEAD']);
-    const commit = await run(['rev-parse', 'HEAD']);
-    const status = await run(['status', '--porcelain']);
-    return parseGitContext(branch, commit, status);
+    if (run) {
+      const [branch, commit, status] = await Promise.all([
+        run(['rev-parse', '--abbrev-ref', 'HEAD']),
+        run(['rev-parse', 'HEAD']),
+        run(['status', '--porcelain']),
+      ]);
+      return parseGitContext(branch, commit, status);
+    }
+    const out = (await execFileAsync(
+      'git',
+      ['status', '--porcelain=v2', '--branch'],
+      { cwd, windowsHide: true },
+    )).stdout;
+    return parsePorcelainV2Branch(out);
   } catch {
     return GIT_UNAVAILABLE;
   }

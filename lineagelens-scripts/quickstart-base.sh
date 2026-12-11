@@ -35,7 +35,7 @@ else
     echo -e "  Install manually:"
     echo -e "  1. Open VS Code"
     echo -e "  2. Press ${BOLD}Ctrl+P${RESET} (or Cmd+P on Mac)"
-    echo -e "  3. Type: ${CYAN}ext install karnatipraveen.lineagelens${RESET}"
+    echo -e "  3. Type: ${CYAN}ext install karnatipraveen.lineagelens-base${RESET}"
     echo ""
     exit 0
 fi
@@ -53,7 +53,7 @@ if [[ -n "$VSIX" ]]; then
 else
     # Install by extension identifier
     info "Installing lineagelens-base by extension identifier..."
-    $CODE --install-extension karnatipraveen.lineagelens
+    $CODE --install-extension karnatipraveen.lineagelens-base
     ok "Extension installed."
 fi
 

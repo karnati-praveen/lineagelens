@@ -16,7 +16,6 @@ from app.services.outcome_service import (
     _VALID_SOURCES,
     compute_durability,
     get_record_outcome_timeline,
-    ingest_git_outcome,
     record_outcome,
 )
 
@@ -136,7 +135,7 @@ async def get_record_trust(
     auth: Annotated[AuthContext, Depends(get_current_auth_context)],
 ) -> dict:
     """Return outcome timeline and durability context for a specific AI block."""
-    from app.services.provenance_service import get_provenance_by_uuid, serialize_provenance_record
+    from app.services.provenance_service import get_provenance_by_uuid, serialize_provenance_records
 
     record = await get_provenance_by_uuid(session, record_uuid, auth.workspace_id)
     if record is None:
@@ -154,8 +153,11 @@ async def get_record_trust(
     else:
         model_durability_score = None
 
+    serialized_record = (
+        await serialize_provenance_records(session, [record], model_durability=model_durability_score)
+    )[0]
     return {
-        "record": serialize_provenance_record(record, model_durability=model_durability_score),
+        "record": serialized_record,
         "outcomesTimeline": timeline,
         "modelDurabilityScore": model_durability_score,
     }

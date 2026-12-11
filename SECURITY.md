@@ -37,7 +37,7 @@ Out of scope:
 ## Security architecture notes
 
 - Passwords hashed with PBKDF2-SHA256 (390,000 iterations)
-- JWT access tokens (15 min expiry) + refresh tokens (7 days)
+- JWT access tokens (30 min default expiry, configurable via `JWT_ACCESS_TOKEN_TTL_MINUTES`) + refresh tokens (7 days)
 - Rate limiting on all auth endpoints (in-memory or Redis-backed)
 - Audit log captures every action with IP, user, and timestamp
 - Proxy does not modify request bodies — it reads and forwards them

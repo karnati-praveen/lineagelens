@@ -71,21 +71,26 @@ function findWindows(docLines: string[], block: string[]): number[] {
 }
 
 function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) { return min; }
   return Math.max(min, Math.min(max, value));
 }
 
+/** Pre-split normalized lines of a document for multi-capture lookup. */
+export function normalizeDocumentLines(documentText: string): string[] {
+  return splitLines(documentText);
+}
+
 /**
- * Locate the captured block inside the current document text.
- *
- *  - `original` — found intact at (or adjacent to) the recorded start line
- *  - `moved`    — found intact, but somewhere other than the recorded start line
- *  - `modified` — not found intact, but some of its lines still exist
- *  - `deleted`  — none of its non-blank lines remain
- *  - `unknown`  — block is empty / nothing to locate
+ * Locate the captured block inside pre-split normalized document lines.
+ * Sharing `docLines` (and optional `presentLines` cache) avoids re-splitting the
+ * document for every capture in the same file.
  */
-export function locateCapture(documentText: string, record: LocateInput): LocateResult {
+export function locateCaptureFromLines(
+  docLines: string[],
+  record: LocateInput,
+  presentLines?: Set<string>,
+): LocateResult {
   const { lines: block, leadingBlanks } = blockLines(record.insertedCode);
-  const docLines = splitLines(documentText);
 
   if (block.length === 0) {
     return {
@@ -124,8 +129,14 @@ export function locateCapture(documentText: string, record: LocateInput): Locate
   }
 
   // No intact window — decide modified vs deleted by surviving content.
-  const present = new Set(docLines.filter((l) => l.trim() !== ''));
-  const survives = block.some((l) => l.trim() !== '' && present.has(l));
+  let present = presentLines;
+  if (!present) {
+    present = new Set<string>();
+    for (const l of docLines) {
+      if (l.trim() !== '') { present.add(l); }
+    }
+  }
+  const survives = block.some((l) => l.trim() !== '' && present!.has(l));
 
   const lastDoc = Math.max(0, docLines.length - 1);
   const recordedStart = clamp(record.startLine ?? 0, 0, lastDoc);
@@ -136,4 +147,17 @@ export function locateCapture(documentText: string, record: LocateInput): Locate
     endLine: recordedEnd,
     lineageState: survives ? 'modified' : 'deleted',
   };
+}
+
+/**
+ * Locate the captured block inside the current document text.
+ *
+ *  - `original` — found intact at (or adjacent to) the recorded start line
+ *  - `moved`    — found intact, but somewhere other than the recorded start line
+ *  - `modified` — not found intact, but some of its lines still exist
+ *  - `deleted`  — none of its non-blank lines remain
+ *  - `unknown`  — block is empty / nothing to locate
+ */
+export function locateCapture(documentText: string, record: LocateInput): LocateResult {
+  return locateCaptureFromLines(splitLines(documentText), record);
 }

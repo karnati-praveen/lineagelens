@@ -12,7 +12,14 @@ CYAN='\033[0;36m'
 RESET='\033[0m'
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEPLOY_DIR="$SCRIPT_DIR/lineagelens-deploy"
+if [[ -d "$SCRIPT_DIR/lineagelens-deploy" ]]; then
+    DEPLOY_DIR="$SCRIPT_DIR/lineagelens-deploy"
+elif [[ -d "$(dirname "$SCRIPT_DIR")/lineagelens-deploy" ]]; then
+    DEPLOY_DIR="$(dirname "$SCRIPT_DIR")/lineagelens-deploy"
+else
+    echo -e "\n  ${RED}✗  ERROR:${RESET} Cannot find lineagelens-deploy directory next to $SCRIPT_DIR or its parent.\n" >&2
+    exit 1
+fi
 ENV_FILE="$DEPLOY_DIR/.env"
 COMPOSE_FILE="$DEPLOY_DIR/docker-compose.plus.yml"
 PROJECT_NAME="lineagelens-plus"
@@ -87,17 +94,21 @@ for PORT in 5432 8787 8788; do
     fi
 done
 
-# c) Remove this project's Postgres volume so Postgres always inits cleanly
-#    with the correct password from .env (avoids auth failures on re-run)
-for VOL in \
-    "${PROJECT_NAME}_postgres_team_data" \
-    "lineagelens-plus_postgres_team_data"; do
-    if docker volume ls -q 2>/dev/null | grep -qx "$VOL"; then
-        info "Removing stale volume: $VOL"
-        docker volume rm "$VOL" >/dev/null 2>&1 || true
-        ok "Removed: $VOL"
-    fi
-done
+# c) Remove this project's Postgres volume ONLY on first init (when no .env exists)
+#    so Postgres always inits cleanly without wiping existing data on re-runs.
+if [[ ! -f "$ENV_FILE" ]]; then
+    for VOL in \
+        "${PROJECT_NAME}_postgres_team_data" \
+        "lineagelens-plus_postgres_team_data"; do
+        if docker volume ls -q 2>/dev/null | grep -qx "$VOL"; then
+            info "Removing stale volume from prior unconfigured run: $VOL"
+            docker volume rm "$VOL" >/dev/null 2>&1 || true
+            ok "Removed: $VOL"
+        fi
+    done
+else
+    info "Existing .env found — preserving Postgres data volume."
+fi
 
 ok "Port and volume checks passed."
 
@@ -240,7 +251,7 @@ echo -e "  ${BOLD}Or register via API:${RESET}"
 echo ""
 echo -e "  ${YELLOW}\$${RESET}  curl -s -X POST $BACKEND_URL/auth/register \\"
 echo       "       -H 'Content-Type: application/json' \\"
-echo       "       -d '{\"username\":\"admin\",\"password\":\"YourPassword123!\",\"workspace_id\":\"my-workspace\"}' \\"
+echo       "       -d '{\"username\":\"admin\",\"password\":\"YourPassword123!\",\"workspaceId\":\"my-workspace\"}' \\"
 echo       "       | python3 -m json.tool"
 echo ""
 echo -e "  Proxy:  ${CYAN}http://localhost:8788${RESET}  (universal LLM capture)"

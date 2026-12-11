@@ -32,8 +32,6 @@ if _vector_search_active:
 else:
     _EMBEDDING_VECTOR_TYPE = JSON()
 
-EMBEDDING_VECTOR_DIMENSION = 256
-
 
 class ProvenanceRecord(Base):
     __tablename__ = "provenance_records"
@@ -143,6 +141,8 @@ class ProvenanceRecord(Base):
         Index("ix_provenance_workspace_timestamp", "workspace_id", "timestamp_iso"),
         Index("ix_provenance_workspace_model", "workspace_id", "model_name"),
         Index("ix_provenance_workspace_risk", "workspace_id", "risk_score"),
+        Index("ix_provenance_workspace_user", "workspace_id", "user_id"),
+        Index("ix_provenance_workspace_id_id", "workspace_id", "id"),
     )
 
 
@@ -219,6 +219,7 @@ class ProvenanceTag(Base):
     __table_args__ = (
         Index("ix_tag_record_tag", "record_uuid", "tag"),
         Index("ix_tag_workspace_created", "workspace_id", "created_at"),
+        Index("ix_tag_workspace_tag_record", "workspace_id", "tag", "record_uuid"),
     )
 
 
@@ -375,6 +376,11 @@ class ReviewQueue(Base):
     created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index("ix_review_queue_workspace_status_record", "workspace_id", "status", "record_uuid"),
+        Index("ix_review_queue_workspace_record", "workspace_id", "record_uuid"),
+    )
 
 
 class AlertConfig(Base):

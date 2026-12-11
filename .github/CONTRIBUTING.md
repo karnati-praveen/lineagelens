@@ -4,8 +4,8 @@ Thanks for taking the time to contribute. LineageLens is a single-maintainer ope
 
 ## Quick links
 
-- [Report a bug](.github/ISSUE_TEMPLATE/bug_report.yml)
-- [Request a feature](.github/ISSUE_TEMPLATE/feature_request.yml)
+- [Report a bug](ISSUE_TEMPLATE/bug_report.yml)
+- [Request a feature](ISSUE_TEMPLATE/feature_request.yml)
 - [Security vulnerabilities](../SECURITY.md) — please do not file public issues for these
 
 ---
@@ -18,7 +18,7 @@ Use the **Bug report** issue template. The more detail you provide (tier, OS, to
 
 ### Suggesting features
 
-Use the **Feature request** issue template. Start with the problem you're solving, not the solution. If you're proposing a new adapter, include the tool name and how it routes API calls.
+Use the **Feature request** issue template. Start with the problem you're solving, not the solution. If you're proposing a new proxy provider adapter, include the tool name and how it routes API calls.
 
 ### Opening a pull request
 
@@ -32,17 +32,13 @@ Use the **Feature request** issue template. Start with the problem you're solvin
 
 ## Local dev setup
 
-### VS Code extension
+### VS Code extension (`lineagelens-base-extension`)
 
 ```bash
-cd lineagelens-src
-npm install
-npm run compile
-# Press F5 in VS Code to open the Extension Development Host
-```
-
-Tests:
-```bash
+cd lineagelens-base-extension
+npm ci
+npm run typecheck
+npm run build
 npm test
 ```
 
@@ -51,9 +47,10 @@ npm test
 ```bash
 cd lineagelens-backend
 python -m venv .venv && source .venv/bin/activate  # or .venv\Scripts\activate on Windows
-pip install -r requirements.txt
+pip install -r requirements.txt -r requirements-dev.txt
+pip install -e ../lineagelens-verifier
 alembic upgrade head
-uvicorn main:app --reload --port 8787
+uvicorn app.main:app --reload --port 8787
 ```
 
 Tests:
@@ -61,15 +58,27 @@ Tests:
 pytest tests/
 ```
 
-### Proxy
+### Proxy (`lineagelens-proxy`)
 
 ```bash
 cd lineagelens-proxy
-pip install -r requirements.txt
-python proxy_server.py
+pip install -r requirements.txt -r requirements-dev.txt
+python proxy.py
 ```
 
-### Lite stack (all-in-one via Docker)
+Tests:
+```bash
+pytest -q
+```
+
+### CLI (`lineagelens-cli`) & MCP server (`lineagelens-mcp`)
+
+```bash
+cd lineagelens-cli && npm ci && npm test
+cd ../lineagelens-mcp && pip install -r lineagelens-mcp-requirements.txt && pytest -q
+```
+
+### Lite stack (via Docker)
 
 ```bash
 bash lineagelens-scripts/quickstart-lite.sh
@@ -79,25 +88,15 @@ bash lineagelens-scripts/quickstart-lite.sh
 
 ## Code style
 
-- **TypeScript (extension):** standard tsc settings in `tsconfig.json`. No eslint config yet — use common sense.
-- **Python (backend/proxy):** Black-formatted, ruff for linting. Run `black . && ruff check .` before pushing.
+- **TypeScript (`lineagelens-base-extension`):** standard tsc settings in `lineagelens-base-extension/tsconfig.json`.
+- **Python (backend/proxy/MCP):** Black-formatted, ruff for linting. Run `black . && ruff check .` before pushing.
 - **No required commit format** — just be descriptive.
 
 ---
 
-## Adapter contributions
+## Proxy adapter contributions
 
-Adding support for a new AI coding tool is one of the highest-value contributions. Adapters live in `lineagelens-src/agentAdapters/`. Each adapter must export:
-
-```ts
-{
-  toolName: string,
-  detect(): boolean,         // Is this tool active in the current workspace?
-  capture(): AdapterResult,  // Extract prompt, response, model, sessionId
-}
-```
-
-See `claudeCodeAdapter.ts` for a reference implementation. Open an issue before building so we can coordinate on the API traffic format.
+Adding support for a new AI coding tool or LLM API protocol is one of the highest-value contributions. Provider adapters live in `lineagelens-proxy/adapters/` (alongside conformance fixtures in `lineagelens-proxy/test_adapter_conformance.py`). Open an issue before building so we can coordinate on the API traffic format.
 
 ---
 

@@ -1,6 +1,6 @@
 version: "3.9"
 
-# LineageLens Lite — single container, SQLite, zero external dependencies.
+# LineageLens Lite — backend + proxy containers, SQLite, zero external DB dependencies.
 # Runs on a $5 VPS or a laptop. No Postgres, no Redis, no Neo4j.
 #
 # Usage:
@@ -31,6 +31,7 @@ services:
       APP_ENV: production
       EMBEDDING_PROVIDER: hash
       RATE_LIMIT_ENABLED: "true"
+      PROXY_STATIC_TOKEN: ${PROXY_INGEST_TOKEN:-}
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8787/health')\""]
       interval: 30s
@@ -53,7 +54,9 @@ services:
       BACKEND_URL: http://lineagelens:8787
       BACKEND_INGEST_TOKEN: ${PROXY_INGEST_TOKEN:-}
       PROXY_WORKSPACE_ID: ${PROXY_WORKSPACE_ID:-proxy-capture}
+      PROXY_HOST: "0.0.0.0"
       PROXY_PORT: 8788
+      PROXY_CONNECT_TOKEN: ${PROXY_CONNECT_TOKEN:-${PROXY_INGEST_TOKEN:-}}
     ports:
       - "8788:8788"
     healthcheck:

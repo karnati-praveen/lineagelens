@@ -7,7 +7,7 @@
  * a {@link RiskSignal}. Rules are intentionally transparent and editable.
  */
 
-import { minimatch } from 'minimatch';
+import { Minimatch } from 'minimatch';
 import { RiskSignal, RiskSeverity } from '../store';
 import { containsSecret } from '../secrets';
 
@@ -138,39 +138,48 @@ const RULES: RiskRule[] = [
 
 const SEVERITY_RANK: Record<RiskSeverity, number> = { high: 3, medium: 2, low: 1 };
 
+const GLOB_OPTS = { nocase: true, dot: true } as const;
+const COMPILED_RULES = RULES.map((rule) => ({
+  rule,
+  pathMatchers: rule.pathPatterns?.map((p) => new Minimatch(p, GLOB_OPTS)),
+  excludeMatchers: rule.pathExcludePatterns?.map((p) => new Minimatch(p, GLOB_OPTS)),
+}));
+type CompiledRule = (typeof COMPILED_RULES)[number];
+
 function normPath(p: string): string {
   return p.replace(/\\/g, '/');
 }
 
-function ruleMatches(rule: RiskRule, input: RiskInput, normalized: string): boolean {
+function ruleMatches(compiled: CompiledRule, input: RiskInput, normalized: string): boolean {
+  const { rule, pathMatchers, excludeMatchers } = compiled;
   // Filters: constraints that must hold for the rule to apply at all.
   if (rule.languages && !rule.languages.includes(input.language)) {
     return false;
   }
-  if (rule.pathExcludePatterns && rule.pathExcludePatterns.some((p) => minimatch(normalized, p, { nocase: true, dot: true }))) {
+  if (excludeMatchers && excludeMatchers.some((m) => m.match(normalized))) {
     return false;
   }
   // Triggers: the rule fires if ANY present trigger matches (e.g. auth fires on
   // an auth path OR auth-looking content). A rule with no trigger never fires.
-  const triggers: boolean[] = [];
-  if (rule.pathPatterns) {
-    triggers.push(rule.pathPatterns.some((p) => minimatch(normalized, p, { nocase: true, dot: true })));
+  if (pathMatchers && pathMatchers.some((m) => m.match(normalized))) {
+    return true;
   }
-  if (rule.contentPatterns) {
-    triggers.push(rule.contentPatterns.some((re) => re.test(input.insertedCode)));
+  if (rule.contentPatterns && rule.contentPatterns.some((re) => re.test(input.insertedCode))) {
+    return true;
   }
-  if (rule.custom) {
-    triggers.push(rule.custom(input));
+  if (rule.custom && rule.custom(input)) {
+    return true;
   }
-  return triggers.length > 0 && triggers.some(Boolean);
+  return false;
 }
 
 /** Evaluate all rules against a capture, returning signals sorted high→low severity. */
 export function evaluateRisk(input: RiskInput): RiskSignal[] {
   const normalized = normPath(input.filePath);
   const signals: RiskSignal[] = [];
-  for (const rule of RULES) {
-    if (ruleMatches(rule, input, normalized)) {
+  for (const compiled of COMPILED_RULES) {
+    if (ruleMatches(compiled, input, normalized)) {
+      const { rule } = compiled;
       signals.push({
         id: rule.id,
         label: rule.label,

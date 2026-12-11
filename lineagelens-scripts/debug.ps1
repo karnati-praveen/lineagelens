@@ -3,8 +3,16 @@ param()
 
 $ErrorActionPreference = 'Stop'
 
-$repoRoot = Split-Path -Parent $PSScriptRoot
-$deployDir = Join-Path $repoRoot 'lineagelens-deploy'
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$deployDir1 = Join-Path $scriptDir 'lineagelens-deploy'
+$deployDir2 = Join-Path (Split-Path -Parent $scriptDir) 'lineagelens-deploy'
+if (Test-Path $deployDir1) {
+    $deployDir = $deployDir1
+} elseif (Test-Path $deployDir2) {
+    $deployDir = $deployDir2
+} else {
+    throw "Cannot find lineagelens-deploy. Checked:`n  $deployDir1`n  $deployDir2"
+}
 $envFile = Join-Path $deployDir '.env'
 $backendUrl = 'http://localhost:8787'
 $failedSteps = New-Object System.Collections.Generic.List[string]

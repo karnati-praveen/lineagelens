@@ -93,6 +93,8 @@ test('captureToAgentTraceDoc end_line equals linesAdded', () => {
 test('captureToAgentTraceDoc end_line minimum is 1', () => {
   const doc = captureToAgentTraceDoc(makeRecord({ linesAdded: 0 }), 'ws', '2026-06-03T00:00:00Z') as any;
   expect(doc.files[0].conversations[0].ranges[0].end_line).toBeGreaterThanOrEqual(1);
+  const nanDoc = captureToAgentTraceDoc(makeRecord({ linesAdded: Number.NaN }), 'ws', '2026-06-03T00:00:00Z') as any;
+  expect(nanDoc.files[0].conversations[0].ranges[0].end_line).toBe(1);
 });
 
 // ── contributor type (lowercase, same thresholds as Python) ──────────────────

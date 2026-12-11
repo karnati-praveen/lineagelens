@@ -7,7 +7,7 @@
 
 import * as vscode from 'vscode';
 import { CaptureStore, CaptureRecord, LineageState } from '../store';
-import { locateCapture } from '../evidence/rangeBinding';
+import { locateCaptureFromLines, normalizeDocumentLines } from '../evidence/rangeBinding';
 
 export interface LocatedCapture {
   record: CaptureRecord;
@@ -28,12 +28,20 @@ export function locateCapturesForDocument(
   document: vscode.TextDocument,
 ): LocatedCapture[] {
   const filePath = document.uri.fsPath;
-  const text = document.getText();
+  const records = typeof store.getByFile === 'function'
+    ? store.getByFile(filePath)
+    : store.getAll().filter((r) => r.filePath === filePath);
+  if (records.length === 0) { return []; }
+
+  const docLines = normalizeDocumentLines(document.getText());
+  const presentLines = new Set<string>();
+  for (const line of docLines) {
+    if (line.trim() !== '') { presentLines.add(line); }
+  }
   const out: LocatedCapture[] = [];
 
-  for (const record of store.getAll()) {
-    if (record.filePath !== filePath) { continue; }
-    const loc = locateCapture(text, record);
+  for (const record of records) {
+    const loc = locateCaptureFromLines(docLines, record, presentLines);
     if (loc.lineageState === 'deleted') { continue; }
 
     const startLine = clampLine(loc.startLine, document);

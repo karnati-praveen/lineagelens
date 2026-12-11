@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # LineageLens Lite — Quick Start
-# Single container, SQLite, zero external dependencies.
+# Backend + Proxy, SQLite, zero external dependencies.
 # Runs on a $5 VPS or a laptop.
 #
 # Usage: bash quickstart-lite.sh
@@ -14,23 +14,29 @@ RED='\033[0;31m'
 CYAN='\033[0;36m'
 RESET='\033[0m'
 
+step()  { echo -e "\n${BOLD}${CYAN}[$1]${RESET} ${BOLD}$2${RESET}"; }
+ok()    { echo -e "  ${GREEN}✓${RESET}  $*"; }
+info()  { echo -e "  ${YELLOW}→${RESET}  $*"; }
+die()   { echo -e "\n  ${RED}✗  ERROR:${RESET} $*\n" >&2; exit 1; }
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEPLOY_DIR="$SCRIPT_DIR/lineagelens-deploy"
+if [[ -d "$SCRIPT_DIR/lineagelens-deploy" ]]; then
+    DEPLOY_DIR="$SCRIPT_DIR/lineagelens-deploy"
+elif [[ -d "$(dirname "$SCRIPT_DIR")/lineagelens-deploy" ]]; then
+    DEPLOY_DIR="$(dirname "$SCRIPT_DIR")/lineagelens-deploy"
+else
+    die "Cannot find lineagelens-deploy directory next to $SCRIPT_DIR or its parent."
+fi
 ENV_FILE="$DEPLOY_DIR/.env"
 COMPOSE_FILE="$DEPLOY_DIR/docker-compose.lite.yml"
 DATA_DIR="$DEPLOY_DIR/data"
 PROJECT_NAME="lineagelens"
 BACKEND_URL="http://localhost:8787"
 
-step()  { echo -e "\n${BOLD}${CYAN}[$1]${RESET} ${BOLD}$2${RESET}"; }
-ok()    { echo -e "  ${GREEN}✓${RESET}  $*"; }
-info()  { echo -e "  ${YELLOW}→${RESET}  $*"; }
-die()   { echo -e "\n  ${RED}✗  ERROR:${RESET} $*\n" >&2; exit 1; }
-
 echo ""
 echo -e "${BOLD}╔══════════════════════════════════════════╗${RESET}"
 echo -e "${BOLD}║   LineageLens Lite  —  Quick Start       ║${RESET}"
-echo -e "${BOLD}║   Single container · SQLite · No deps    ║${RESET}"
+echo -e "${BOLD}║   SQLite · Backend + Proxy · No DB deps  ║${RESET}"
 echo -e "${BOLD}╚══════════════════════════════════════════╝${RESET}"
 
 # ── 1. Prerequisites ──────────────────────────────────────────────────────────
@@ -73,10 +79,12 @@ if [[ -f "$ENV_FILE" ]]; then
 else
     JWT_SECRET_KEY=$(openssl rand -hex 48 2>/dev/null || python3 -c "import secrets; print(secrets.token_hex(48))")
     JWT_REFRESH_SECRET_KEY=$(openssl rand -hex 48 2>/dev/null || python3 -c "import secrets; print(secrets.token_hex(48))")
+    PROXY_INGEST_TOKEN=$(openssl rand -hex 32 2>/dev/null || python3 -c "import secrets; print(secrets.token_hex(32))")
 
     cat > "$ENV_FILE" <<EOF
 JWT_SECRET_KEY=$JWT_SECRET_KEY
 JWT_REFRESH_SECRET_KEY=$JWT_REFRESH_SECRET_KEY
+PROXY_INGEST_TOKEN=$PROXY_INGEST_TOKEN
 # Optional: set this to enable AI-powered explanations
 # EXPLAIN_LLM_API_KEY=sk-...
 # BACKEND_CORS_ORIGINS=http://localhost:3000
@@ -84,7 +92,14 @@ EOF
 
     ok "JWT_SECRET_KEY         generated"
     ok "JWT_REFRESH_SECRET_KEY generated"
+    ok "PROXY_INGEST_TOKEN     generated"
     ok "Written to: $ENV_FILE"
+fi
+
+if ! grep -qE "^PROXY_INGEST_TOKEN=.+" "$ENV_FILE"; then
+    PROXY_INGEST_TOKEN=$(openssl rand -hex 32 2>/dev/null || python3 -c "import secrets; print(secrets.token_hex(32))")
+    echo "PROXY_INGEST_TOKEN=$PROXY_INGEST_TOKEN" >> "$ENV_FILE"
+    ok "PROXY_INGEST_TOKEN     generated and added to existing .env"
 fi
 
 # ── 4. Start LineageLens ──────────────────────────────────────────────────────

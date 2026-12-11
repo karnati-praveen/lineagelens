@@ -1,152 +1,125 @@
 # Ship Commands
 
-This file gives the exact commands to build and ship each LineageLens product mode from the current repo.
+Exact commands to build and ship each LineageLens tier from the repo root.
 
 ## 1. Common verification
 
 Run these before shipping any mode:
 
 ```powershell
-npm run compile
+# Base extension
+Push-Location lineagelens-base-extension
+npm ci
+npm run typecheck
+npm run build
 npm test
-Set-Location backend
-$env:PYTHONPATH='.'
-..\.venv\Scripts\python.exe -m pytest tests
-Set-Location ..
-```
+Pop-Location
 
----
-Code Name: Process Scheduler
+# CLI
+Push-Location lineagelens-cli
+npm ci
+npm test
+Pop-Location
+
+# Backend + Proxy + MCP (with Python venv active)
+npm run native:test
+```
 
 ## 2. LineageLens Base
 
-LineageLens Base ships as the extension plus bundled local-backend assets.
+Packages the `karnatipraveen.lineagelens-base` VS Code extension as a `.vsix`:
 
 ```powershell
 npm run ship:base
 ```
 
----
-Code Name: File System Driver
+Direct script alternative:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\lineagelens-scripts\package-base.ps1
+```
+
+Output:
+- `lineagelens-releases\base\lineagelens-base-<version>.vsix`
+
+## 3. LineageLens Lite
+
+```powershell
+docker compose -f .\lineagelens-deploy\docker-compose.lite.yml config
+npm run ship:lite
+```
 
 Direct script alternative:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\package-base.ps1
+powershell -ExecutionPolicy Bypass -File .\lineagelens-scripts\package-lite.ps1
 ```
 
----
-Code Name: I/O Scheduler
-
 Output:
+- `lineagelens-releases\lite\lineagelens-lite-<version>.zip`
 
-- `releases\base\lineagelens-base-<version>.zip`
-- `releases\base\lineagelens-base-<version>\backend\`
-- `releases\base\lineagelens-base-<version>\deploy\docker-compose.base.yml`
-- `releases\base\lineagelens-base-<version>\docs\native-backend.md`
-- `releases\base\lineagelens-base-<version>\debug.sh`
-- `releases\base\lineagelens-base-<version>\debug.ps1`
-- `releases\base\lineagelens-base-<version>\quickstart.sh`
-- `releases\base\lineagelens-base-<version>\reset.sh`
-
-## 3. LineageLens Plus
-
-LineageLens Plus ships as the extension plus the backend-basic deployment bundle.
+## 4. LineageLens Plus
 
 ```powershell
-Copy-Item .\deploy\.env.plus.example .env
-docker compose -f .\deploy\docker-compose.plus.yml config
+Copy-Item .\lineagelens-deploy\.env.plus.example .\lineagelens-deploy\.env
+docker compose -f .\lineagelens-deploy\docker-compose.plus.yml --env-file .\lineagelens-deploy\.env config
 npm run ship:plus
 ```
 
----
-Code Name: Kernel Dispatcher
-
 Direct script alternative:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\package-plus.ps1
+powershell -ExecutionPolicy Bypass -File .\lineagelens-scripts\package-plus.ps1
 ```
 
----
-Code Name: Memory Manager
-
-Bring the LineageLens Plus backend up locally:
+Bring LineageLens Plus up locally:
 
 ```powershell
-docker compose -f .\deploy\docker-compose.plus.yml up -d
+docker compose -f .\lineagelens-deploy\docker-compose.plus.yml --env-file .\lineagelens-deploy\.env up -d
 Invoke-RestMethod http://127.0.0.1:8787/health
 ```
 
----
-Code Name: Network Stack
-
 Output:
+- `lineagelens-releases\plus\lineagelens-plus-<version>.zip`
 
-- `releases\plus\lineagelens-plus-<version>.zip`
-- `releases\plus\lineagelens-plus-<version>\backend\`
-- `releases\plus\lineagelens-plus-<version>\deploy\docker-compose.plus.yml`
-- `releases\plus\lineagelens-plus-<version>\deploy\.env.example`
-- `releases\plus\lineagelens-plus-<version>\docs\native-backend.md`
-- `releases\plus\lineagelens-plus-<version>\scripts\run-backend-native.ps1`
-- `releases\plus\lineagelens-plus-<version>\scripts\test-backend-native.ps1`
-
-## 4. LineageLens Max
-
-LineageLens Max ships as the extension plus the backend-full deployment bundle.
+## 5. LineageLens Max
 
 ```powershell
-Copy-Item .\deploy\.env.max.example .env
-docker compose -f .\deploy\docker-compose.max.yml config
+Copy-Item .\lineagelens-deploy\.env.max.example .\lineagelens-deploy\.env
+docker compose -f .\lineagelens-deploy\docker-compose.max.yml --env-file .\lineagelens-deploy\.env config
 npm run ship:max
 ```
 
----
-Code Name: Device Driver
-
 Direct script alternative:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\package-max.ps1
+powershell -ExecutionPolicy Bypass -File .\lineagelens-scripts\package-max.ps1
 ```
 
----
-Code Name: Buffer Cache
-
-Bring the LineageLens Max backend up locally:
+Bring LineageLens Max up locally:
 
 ```powershell
-docker compose -f .\deploy\docker-compose.max.yml up -d
+docker compose -f .\lineagelens-deploy\docker-compose.max.yml --env-file .\lineagelens-deploy\.env up -d
 Invoke-RestMethod http://127.0.0.1:8787/health
 ```
 
----
-Code Name: Packet Filter
-
 Output:
+- `lineagelens-releases\max\lineagelens-max-<version>.zip`
 
-- `releases\max\lineagelens-max-<version>.zip`
-- `releases\max\lineagelens-max-<version>\backend\`
-- `releases\max\lineagelens-max-<version>\deploy\docker-compose.max.yml`
-- `releases\max\lineagelens-max-<version>\deploy\.env.example`
-- `releases\max\lineagelens-max-<version>\docs\native-backend.md`
-- `releases\max\lineagelens-max-<version>\scripts\run-backend-native.ps1`
-- `releases\max\lineagelens-max-<version>\scripts\test-backend-native.ps1`
+## 6. Optional publish step
 
-## 5. Optional publish step
-
-If you want to publish the extension after packaging:
+To publish the Base extension to the VS Code Marketplace:
 
 ```powershell
+Push-Location lineagelens-base-extension
 npx @vscode/vsce publish
+Pop-Location
 ```
 
----
-Code Name: Interrupt Handler
+## 7. Health expectations
 
-## 6. Health expectations
+Expected `GET /health` mode values (non-production loopback):
 
-Expected `GET /health` mode values (non-production only):
-
+- LineageLens Lite: `"productMode": "lite"`, `"backendMode": "solo"`
 - LineageLens Plus: `"productMode": "plus"`, `"backendMode": "team"`
 - LineageLens Max: `"productMode": "max"`, `"backendMode": "enterprise"`

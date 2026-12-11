@@ -13,7 +13,14 @@ CYAN='\033[0;36m'
 RESET='\033[0m'
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEPLOY_DIR="$SCRIPT_DIR/lineagelens-deploy"
+if [[ -d "$SCRIPT_DIR/lineagelens-deploy" ]]; then
+    DEPLOY_DIR="$SCRIPT_DIR/lineagelens-deploy"
+elif [[ -d "$(dirname "$SCRIPT_DIR")/lineagelens-deploy" ]]; then
+    DEPLOY_DIR="$(dirname "$SCRIPT_DIR")/lineagelens-deploy"
+else
+    echo -e "ERROR: Cannot find lineagelens-deploy directory next to $SCRIPT_DIR or its parent." >&2
+    exit 1
+fi
 ENV_FILE="$DEPLOY_DIR/.env"
 COMPOSE_FILE="$DEPLOY_DIR/docker-compose.max.yml"
 PROJECT_NAME="lineagelens-max"

@@ -8,7 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,6 +28,7 @@ from app.core.security import (
 )
 from app.db.models import UserAccount, Workspace
 from app.db.session import get_db_session
+from app.services.team_service import ensure_seat_available
 from app.schemas.auth import (
     AcceptInviteRequest,
     AuthTokenResponse,
@@ -396,12 +397,19 @@ async def accept_invite(
         await kv_store.delete(f"{_INVITE_PREFIX}{payload.token}")
         raise HTTPException(status_code=status.HTTP_410_GONE, detail="Invite token has already been fully used.")
 
-    # Single-use invites are consumed BEFORE user creation so concurrent
-    # accepts cannot both succeed (kv store has no atomic incr).
-    await kv_store.delete(f"{_INVITE_PREFIX}{payload.token}")
-
     username = normalize_username(payload.username)
     validate_password_strength(payload.password, settings)
+    await ensure_seat_available(session, settings)
+
+    # Consume one use BEFORE user creation so concurrent accepts of a
+    # single-use invite cannot both succeed (the kv store has no atomic incr).
+    # Multi-use invites keep the remaining uses alive for the rest of their TTL.
+    invite_key = f"{_INVITE_PREFIX}{payload.token}"
+    remaining_ttl = max(1, int((expires_at - datetime.now(tz=UTC)).total_seconds()))
+    if invite["used"] + 1 >= invite["max_uses"]:
+        await kv_store.delete(invite_key)
+    else:
+        await kv_store.set(invite_key, {**invite, "used": invite["used"] + 1}, ttl=remaining_ttl)
 
     workspace_id: str = invite["workspace_id"]
     role: str = invite["role"]
@@ -420,9 +428,11 @@ async def accept_invite(
         await session.refresh(user)
     except IntegrityError:
         await session.rollback()
+        # The account was not created, so give the consumed use back.
+        await kv_store.set(invite_key, invite, ttl=remaining_ttl)
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already taken.")
 
-    # Invite was already consumed above (single-use only).
+    # One use of the invite was consumed above.
     return await issue_token_response(session, user, settings)
 
 
@@ -482,16 +492,6 @@ async def get_user_by_username(session: AsyncSession, username: str) -> UserAcco
     statement = select(UserAccount).where(UserAccount.username == username)
     result = await session.execute(statement)
     return result.scalar_one_or_none()
-
-
-async def get_workspace_user_count(session: AsyncSession, workspace_id: str) -> int:
-    statement = (
-        select(func.count())
-        .select_from(UserAccount)
-        .where(UserAccount.workspace_id == workspace_id, UserAccount.is_active.is_(True))
-    )
-    result = await session.execute(statement)
-    return result.scalar_one() or 0
 
 
 async def get_user_by_id(session: AsyncSession, user_id: str) -> UserAccount | None:

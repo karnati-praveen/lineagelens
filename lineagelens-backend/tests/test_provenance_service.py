@@ -27,6 +27,9 @@ class FakeScalarResult:
     def __init__(self, records: list[object]):
         self._records = records
 
+    def __iter__(self):
+        return iter(self._records)
+
     def all(self) -> list[object]:
         return self._records
 
@@ -34,6 +37,9 @@ class FakeScalarResult:
 class FakeExecuteResult:
     def __init__(self, records: list[object]):
         self._records = records
+
+    def __iter__(self):
+        return iter(self._records)
 
     def scalars(self) -> FakeScalarResult:
         return FakeScalarResult(self._records)
@@ -81,6 +87,9 @@ def build_settings(**overrides: object) -> Settings:
     return Settings.model_validate({**BASE_SETTINGS, **overrides})
 
 
+_NEXT_ID = 0
+
+
 def make_record(
     uuid: str,
     *,
@@ -90,8 +99,12 @@ def make_record(
     prompt_messages: object | None = None,
     model_name: str | None = 'gpt-4o-mini',
     provenance_payload: dict[str, object] | None = None,
+    record_id: int | None = None,
 ) -> SimpleNamespace:
+    global _NEXT_ID
+    _NEXT_ID += 1
     return SimpleNamespace(
+        id=record_id if record_id is not None else _NEXT_ID,
         uuid=uuid,
         timestamp_iso=timestamp_iso,
         file_path=file_path,

@@ -2,18 +2,20 @@
 	"version": "2.0.0",
 	"tasks": [
 		{
-			"label": "Compile",
+			"label": "Build Base Extension",
 			"type": "shell",
 			"command": "npm",
-			"args": ["run", "compile"],
+			"args": ["run", "build"],
+			"options": { "cwd": "${workspaceFolder}/lineagelens-base-extension" },
 			"group": "build",
 			"problemMatcher": ["$tsc"]
 		},
 		{
-			"label": "Test",
+			"label": "Test Base Extension",
 			"type": "shell",
 			"command": "npm",
-			"args": ["run", "test"],
+			"args": ["test"],
+			"options": { "cwd": "${workspaceFolder}/lineagelens-base-extension" },
 			"group": "test"
 		},
 		{

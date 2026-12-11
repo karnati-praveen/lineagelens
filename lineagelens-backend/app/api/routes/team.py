@@ -24,7 +24,7 @@ from app.core.security import (
 from app.db.models import ProvenanceRecord, UserAccount
 from app.db.session import get_db_session
 from app.schemas.team import InviteMemberRequest, InviteMemberResponse, TeamMembersResponse
-from app.services.team_service import build_team_member_stats
+from app.services.team_service import build_team_member_stats, ensure_seat_available
 
 VALID_ROLES = {"admin", "member", "viewer", "reviewer", "auditor", "data-engineer"}
 
@@ -122,6 +122,8 @@ async def invite_team_member(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Invalid role '{payload.role}'. Must be one of: {', '.join(sorted(VALID_ROLES))}.",
         )
+
+    await ensure_seat_available(session, settings)
 
     new_user = UserAccount(
         username=username,

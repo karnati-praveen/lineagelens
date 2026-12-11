@@ -90,65 +90,6 @@ class Neo4jLineageService:
 
         return version_id
 
-    async def add_file_version(
-        self,
-        *,
-        block_id: str,
-        new_version_id: str,
-        file_path: str,
-        code: str,
-        ast_tokens: list[str],
-        commit_hash: str | None,
-        timestamp: datetime,
-    ) -> str:
-        """Append a new version to an existing block, linking it to the previous latest version."""
-        query = """
-        MATCH (b:AIGeneratedBlock {blockId: $blockId})
-
-        OPTIONAL MATCH (b)-[:LATEST_VERSION]->(prev:ProvenanceBlockVersion)
-
-        CREATE (v:ProvenanceBlockVersion {
-            versionId: $versionId,
-            blockId: $blockId,
-            workspaceId: b.workspaceId,
-            filePath: $filePath,
-            code: $code,
-            astTokens: $astTokens,
-            commitHash: $commitHash,
-            createdAt: datetime($timestampIso),
-            updatedAt: datetime($timestampIso),
-            deleted: false
-        })
-
-        MERGE (b)-[:HAS_VERSION]->(v)
-
-        WITH b, v, prev
-        OPTIONAL MATCH (b)-[oldLatest:LATEST_VERSION]->()
-        DELETE oldLatest
-        MERGE (b)-[:LATEST_VERSION]->(v)
-        SET b.updatedAt = datetime($timestampIso)
-
-        WITH v, prev
-        FOREACH (_ IN CASE WHEN prev IS NOT NULL THEN [1] ELSE [] END |
-            MERGE (v)-[:EVOLVED_FROM]->(prev)
-        )
-        """
-
-        params = {
-            "blockId": block_id,
-            "versionId": new_version_id,
-            "filePath": file_path,
-            "code": code,
-            "astTokens": ast_tokens,
-            "commitHash": commit_hash,
-            "timestampIso": timestamp.isoformat(),
-        }
-
-        async with self._driver.session(database=self._database) as session:
-            await session.run(query, params)
-
-        return new_version_id
-
     async def delete_lineage_record(self, *, record_uuid: str) -> None:
         """Remove block and version nodes whose ID matches record_uuid.
 
@@ -162,20 +103,6 @@ class Neo4jLineageService:
         """
         async with self._driver.session(database=self._database) as session:
             await session.run(query, {"recordUuid": record_uuid})
-
-    async def soft_delete_block(self, *, block_id: str, timestamp: datetime) -> None:
-        """Mark a block and its latest version as deleted (e.g. file was removed)."""
-        query = """
-        MATCH (b:AIGeneratedBlock {blockId: $blockId})
-        SET b.deleted = true, b.deletedAt = datetime($timestampIso)
-
-        WITH b
-        OPTIONAL MATCH (b)-[:LATEST_VERSION]->(v:ProvenanceBlockVersion)
-        SET v.deleted = true, v.deletedAt = datetime($timestampIso)
-        """
-
-        async with self._driver.session(database=self._database) as session:
-            await session.run(query, {"blockId": block_id, "timestampIso": timestamp.isoformat()})
 
     async def get_lineage_chain(self, *, block_id: str) -> list[dict[str, Any]]:
         """Return all versions for a block ordered oldest-first via EVOLVED_FROM chain."""

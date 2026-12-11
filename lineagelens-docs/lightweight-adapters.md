@@ -2,8 +2,8 @@
 
 LineageLens supports four operating profiles:
 
-- `base`: records are stored locally as a JSON file. No backend or services required.
-- `lite`: single Docker container with SQLite storage. No Postgres required.
+- `base`: records are stored locally as an encrypted JSON file. No backend or services required.
+- `lite`: two Docker containers (backend + proxy) with SQLite storage. No Postgres required.
 - `plus`: shared backend with PostgreSQL, no Neo4j or vector search.
 - `max`: full backend with PostgreSQL, Neo4j graph lineage, and vector search.
 
@@ -36,26 +36,22 @@ Helpful optional fields include:
 
 If the payload only contains the inserted code diff, the backend will normalize it as file-diff provenance when there is no prompt or response evidence.
 
-## TypeScript Helper
+## Example JSON Payload (`POST /ingest`)
 
-Use [src/lightweightRecord.ts](../src/lightweightRecord.ts) when you want a pure helper with no editor API dependencies.
-
-```ts
-import { buildLightweightProvenanceRecord } from '../src/lightweightRecord';
-
-const record = buildLightweightProvenanceRecord({
-  eventId: crypto.randomUUID(),
-  timestampIso: new Date().toISOString(),
-  filePath: 'src/example.ts',
-  fileUri: 'file:///workspace/src/example.ts',
-  languageId: 'typescript',
-  insertedText: 'const answer = 42;',
-  promptStatus: 'not-captured',
-  captureStatus: 'unavailable'
-});
+```json
+{
+  "eventId": "550e8400-e29b-41d4-a716-446655440000",
+  "timestampIso": "2026-06-01T12:00:00Z",
+  "filePath": "src/example.ts",
+  "fileUri": "file:///workspace/src/example.ts",
+  "languageId": "typescript",
+  "insertedText": "const answer = 42;",
+  "promptStatus": "not-captured",
+  "captureStatus": "file_diff"
+}
 ```
 
-That helper returns the same provider-agnostic event contract used by the capture layer, so LineageLens Plus can accept it without any extra adapter-specific code.
+The backend normalizer accepts this shape directly without any editor-specific adapter code.
 
 ## Backend Behavior
 

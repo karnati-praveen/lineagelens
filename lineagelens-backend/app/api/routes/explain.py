@@ -20,7 +20,7 @@ from app.services.explanation_service import (
     EXPLANATION_SYSTEM_PROMPT,
     generate_plain_english_explanation,
 )
-from app.services.provenance_service import get_provenance_by_uuid, serialize_provenance_record
+from app.services.provenance_service import get_provenance_by_uuid, serialize_provenance_records
 
 
 router = APIRouter(tags=["explain"])
@@ -86,7 +86,8 @@ async def _fetch_record_by_uuid(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Provenance record not found for this workspace.",
         )
-    return serialize_provenance_record(record), str(record.uuid)
+    serialized = (await serialize_provenance_records(session, [record]))[0]
+    return serialized, str(record.uuid)
 
 
 def _assert_record_workspace(record_data: dict, workspace_id: str) -> None:

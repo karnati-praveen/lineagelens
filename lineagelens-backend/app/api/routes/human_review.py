@@ -1,20 +1,16 @@
 from __future__ import annotations
 
-import hashlib
 import logging
-from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import log_audit_event
-from app.core.security import AuthContext, get_current_auth_context
-from app.db.models import ApiKey
+from app.core.security import AuthContext, api_key_header_auth, get_current_auth_context
 from app.db.session import get_db_session
-from app.services.human_review_service import compute_depth_signal, get_review_status, record_review
+from app.services.human_review_service import get_review_status, record_review
 
 router = APIRouter(prefix="/review", tags=["human-review"])
 logger = logging.getLogger(__name__)
@@ -36,28 +32,7 @@ class AttestRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
-async def _authenticate_api_key(
-    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
-    session: AsyncSession = Depends(get_db_session),
-) -> tuple[str, str]:
-    """Authenticate via X-API-Key for CI callers (mirrors github.py pattern)."""
-    if not x_api_key:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="X-API-Key header required for CI/CD authentication.",
-        )
-    key_hash = hashlib.sha256(x_api_key.encode()).hexdigest()
-    result = await session.execute(
-        select(ApiKey).where(ApiKey.key_hash == key_hash, ApiKey.is_active.is_(True))
-    )
-    ak = result.scalar_one_or_none()
-    if ak is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or revoked API key.")
-    if ak.expires_at and ak.expires_at < datetime.now(UTC):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API key has expired.")
-    ak.last_used_at = datetime.now(UTC)
-    await session.commit()
-    return ak.workspace_id, ak.user_id
+_authenticate_api_key = api_key_header_auth()
 
 
 @router.post("/attest", status_code=status.HTTP_201_CREATED)

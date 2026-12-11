@@ -1,8 +1,14 @@
 {
   "name": "lineagelens-cli",
-  "version": "0.1.0",
-  "description": "CLI to manage LineageLens Plus and Max backends — AI code provenance for your team.",
-  "keywords": ["ai", "provenance", "code-intelligence", "ai-governance", "lineagelens"],
+  "version": "2.0.0",
+  "description": "Know which lines AI wrote, from which model and prompt, and whether a human reviewed them. Agent hooks + git notes + a PR review Action.",
+  "keywords": [
+    "ai",
+    "provenance",
+    "code-intelligence",
+    "ai-governance",
+    "lineagelens"
+  ],
   "license": "MIT",
   "author": "Karnati Praveen <karnatipraveen17@gmail.com>",
   "homepage": "https://lineage-website.vercel.app",
@@ -25,9 +31,12 @@
     "deploy/"
   ],
   "scripts": {
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "commander": "^12.1.0"
+  },
+  "devDependencies": {
+    "fast-check": "^4.11.0"
   }
 }

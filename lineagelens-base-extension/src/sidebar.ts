@@ -1,7 +1,9 @@
 import * as vscode from 'vscode';
-import { CaptureRecord, ReviewState } from './store';
+import { CaptureRecord } from './store';
 import { checklistFor } from './review/checklist';
 import { InstructionFile } from './risk/instructionScan';
+import { reviewLabel } from './ide/labels';
+import { getNonce, escapeHtml as esc, buildWebviewCsp } from './webviewUtils';
 
 function sourceLabel(source: string | undefined): string {
   if (source === 'ai') { return 'AI generated'; }
@@ -9,33 +11,8 @@ function sourceLabel(source: string | undefined): string {
   return 'Unknown origin';
 }
 
-function reviewLabel(state: ReviewState | undefined): string {
-  switch (state) {
-    case 'reviewed': return 'Reviewed';
-    case 'needs_changes': return 'Needs changes';
-    case 'rejected': return 'Rejected';
-    case 'accepted': return 'Accepted';
-    default: return 'Unreviewed';
-  }
-}
-
-function esc(value: unknown): string {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 function jsonString(value: unknown): string {
   return (JSON.stringify(value ?? '') as string).replace(/</g, '\\u003c');
-}
-
-function nonce(): string {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let out = '';
-  for (let i = 0; i < 24; i++) { out += chars.charAt(Math.floor(Math.random() * chars.length)); }
-  return out;
 }
 
 function codeRows(code: string): string {
@@ -52,7 +29,8 @@ export function buildDetailPanel(
   record: CaptureRecord,
   instructionFiles: InstructionFile[] = [],
 ): void {
-  const n = nonce();
+  const n = getNonce();
+  const csp = buildWebviewCsp(panel.webview, n);
   const date = new Date(record.timestamp).toLocaleString();
   const reviewState = record.reviewState ?? 'unreviewed';
   const risks = record.riskSignals ?? [];
@@ -69,7 +47,7 @@ export function buildDetailPanel(
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${n}'; style-src ${panel.webview.cspSource} 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
 <title>LineageLens Capture</title>
 <style>
   :root {
@@ -203,7 +181,7 @@ export function buildDetailPanel(
         <h1>${esc(record.fileName)}</h1>
         <div class="sub">
           <span class="pill">${esc(date)}</span>
-          <span class="pill ${reviewState === 'reviewed' || reviewState === 'accepted' ? 'good' : reviewState === 'needs_changes' || reviewState === 'rejected' ? 'danger' : ''}">${esc(reviewLabel(reviewState))}</span>
+          <span class="pill ${reviewState === 'reviewed' || reviewState === 'accepted' ? 'good' : reviewState === 'needs_changes' || reviewState === 'rejected' ? 'danger' : ''}">${esc(reviewLabel(reviewState, true))}</span>
           <span class="pill ${riskTone}">${risks.length ? `${risks.length} risk signal${risks.length === 1 ? '' : 's'}` : 'No local risk signals'}</span>
         </div>
       </div>
@@ -251,7 +229,7 @@ export function buildDetailPanel(
 
       <aside>
         <section class="panel">
-          <div class="panel-head"><div class="panel-title">Review</div><span class="pill review-status">${esc(reviewLabel(reviewState))}</span></div>
+          <div class="panel-head"><div class="panel-title">Review</div><span class="pill review-status">${esc(reviewLabel(reviewState, true))}</span></div>
           <div class="panel-body">
             <div class="review-actions">
               <button class="rbtn ${reviewState === 'reviewed' ? 'active' : ''}" data-review="reviewed" type="button">Reviewed</button>

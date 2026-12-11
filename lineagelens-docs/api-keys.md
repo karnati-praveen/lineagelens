@@ -30,21 +30,23 @@ Response:
 
 ## Using API Keys
 
-API keys are sent as the `X-API-Key` request header:
+API keys (`llk_...`) can be sent as `Authorization: Bearer llk_...` on standard authenticated endpoints (`/search`, `/provenance`, `/insights/dashboard`, `/explain`, `/report/usage`, `/workspaces/me`, `/incidents`), or as `X-API-Key: llk_...` on CI/CD gate endpoints (`/github/check`, `/review/gate/...`):
 
 ```bash
-# CI/CD gate check (the primary use-case for API keys today)
+# CI/CD gate check
 curl -X POST http://localhost:8787/github/check \
   -H "X-API-Key: llk_<your-key>" \
   -H "Content-Type: application/json" \
   -d '{"filePath": "src/auth.py", "code": "..."}'
+
+# Query endpoints (via Bearer token)
+curl -X POST http://localhost:8787/search \
+  -H "Authorization: Bearer llk_<your-key>" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "auth", "limit": 10}'
 ```
 
-> **Note:** The query endpoints (`/search`, `/provenance`, `/insights/dashboard`, `/explain`)
-> currently require a JWT Bearer token. Use `LINEAGELENS_ACCESS_TOKEN` or
-> `LINEAGELENS_USERNAME` + `LINEAGELENS_PASSWORD` for those endpoints.
-
-In the MCP server, set `LINEAGELENS_API_KEY` (preferred) or fall back to JWT auth:
+In the MCP server, set `LINEAGELENS_API_KEY` (preferred — sent as `Authorization: Bearer llk_...`) or fall back to JWT auth (`LINEAGELENS_ACCESS_TOKEN` or `LINEAGELENS_USERNAME` + `LINEAGELENS_PASSWORD`):
 
 ```json
 {

@@ -34,9 +34,6 @@ try {
     Copy-NativeBackendScripts     -RepoRoot $repoRoot -BundleRoot $bundleRoot
     Copy-GithubActionsWorkflows   -RepoRoot $repoRoot -BundleRoot $bundleRoot
 
-    npm run compile
-    npm test
-
     # Max-specific top-level files
     Copy-Item (Join-Path $repoRoot "lineagelens-scripts\debug.sh")          (Join-Path $bundleRoot "debug.sh") -Force
     Copy-Item (Join-Path $repoRoot "lineagelens-scripts\debug.ps1")         (Join-Path $bundleRoot "debug.ps1") -Force

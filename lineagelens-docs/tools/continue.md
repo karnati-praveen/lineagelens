@@ -1,9 +1,9 @@
 # Continue
 
-Capture level: **Full or editor-only**, depending on the provider configured in Continue.
+Capture level: **Full or editor-only**, depending on whether Continue routes requests through the LineageLens proxy.
 
-- **Full capture** (prompt, model, edit, applied/rejected): when Continue is configured to use a provider that speaks a native tool-calling protocol that the proxy understands — Anthropic (`tool_use`) or OpenAI (`function_call`).
-- **Editor-only capture** (file + lines, confidence ~0.35): when Continue uses a text-based completion or a provider the proxy does not parse for tool calls (e.g., Ollama, plain `/chat/completions` without function calling).
+- **Full capture** (prompt, model, edit, applied/rejected): when Continue routes through the LineageLens proxy using Anthropic (`tool_use`), OpenAI (`function_call`), or OpenAI-compatible endpoints (including **Ollama**, vLLM, llama.cpp, Together, Groq — handled via tool calls and fenced-code text fallback).
+- **Editor-only capture** (file + lines, confidence ~0.35): when Continue talks directly to a provider without `apiBase` pointing at the proxy, or uses a proprietary non-proxied endpoint.
 
 Capture method: Proxy (for full capture) or VS Code extension (for editor-only).
 
@@ -42,6 +42,20 @@ Use this path when Continue is configured with an Anthropic or OpenAI provider.
          "provider": "openai",
          "model": "gpt-4o",
          "apiBase": "http://localhost:8788"
+       }
+     ]
+   }
+   ```
+
+   For Ollama (OpenAI-compatible chat completions, captured with full fidelity via the proxy):
+   ```json
+   {
+     "models": [
+       {
+         "title": "Llama via LineageLens proxy",
+         "provider": "openai",
+         "model": "llama3.2",
+         "apiBase": "http://localhost:8788/v1"
        }
      ]
    }
@@ -91,6 +105,5 @@ For full capture, expect `captureStatus: "full"`. For editor-only, expect `captu
 
 ## Known limitations
 
-- **Text-fallback path:** Continue supports providers that do not use function calling (plain completion, Ollama, LM Studio). The proxy cannot extract structured edit records from these responses; captures fall back to editor-level only.
 - **Provider must set `apiBase`:** The env var approach (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`) does not affect Continue because Continue manages its own HTTP client. The `apiBase` field in `config.json` is required.
-- **Multiple models in one session:** If a Continue session switches between a proxy-routed model and a local model (e.g., Ollama), captures for the local model are editor-only even if the proxy captures captures for the remote model correctly.
+- **Unproxied models fall back to editor-only:** If a Continue session switches between a proxy-routed model and an unproxied model (one without `apiBase` pointing to `http://localhost:8788`), captures for the unproxied model are editor-only while proxied models are captured in full.

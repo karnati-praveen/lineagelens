@@ -12,9 +12,9 @@ The extension polls `GET http://localhost:8788/proxy-health` every 30 s. If it g
 
 **1. The env var was not exported in the shell that launched VS Code (or Cursor).**
 
-Setting `ANTHROPIC_BASE_URL` in a terminal does not affect VS Code if it was opened from the system launcher (dock, taskbar, Spotlight, etc.). The extension reads `lineagelensBase.proxyUrl` from VS Code settings, not the shell environment.
+Setting `ANTHROPIC_BASE_URL` in a terminal does not affect VS Code if it was opened from the system launcher (dock, taskbar, Spotlight, etc.). The extension reads `lineagelensBase.proxyHealthUrl` from VS Code settings, not the shell environment.
 
-Fix: either set `lineagelensBase.proxyUrl` to `http://localhost:8788` in VS Code settings, or always launch VS Code from a terminal where the env var is already exported:
+Fix: either set `lineagelensBase.proxyHealthUrl` to `http://localhost:8788/proxy-health` in VS Code settings, or always launch VS Code from a terminal where the env var is already exported:
 
 ```bash
 export ANTHROPIC_BASE_URL=http://localhost:8788
@@ -37,7 +37,7 @@ ps aux | grep proxy.py
 
 **3. The proxy is running on a non-default port.**
 
-If `PROXY_PORT` was changed, update `lineagelensBase.proxyUrl` in VS Code settings to match (e.g., `http://localhost:8790`).
+If `PROXY_PORT` was changed, update `lineagelensBase.proxyHealthUrl` in VS Code settings to match (e.g., `http://localhost:8790/proxy-health`).
 
 ---
 
@@ -106,8 +106,8 @@ Docker Compose healthchecks are defined in the compose files. A container shows 
 **Read the logs first:**
 
 ```bash
-docker logs lineagelens-backend --tail 100
-docker logs lineagelens-proxy --tail 100
+docker logs lineagelens-plus-backend --tail 100   # or lineagelens / lineagelens-max-backend
+docker logs lineagelens-plus-proxy --tail 100     # or lineagelens-proxy / lineagelens-max-proxy
 ```
 
 Common causes and fixes:
@@ -157,7 +157,7 @@ This is expected — the backend starts and serves traffic while Neo4j finishes 
 If Neo4j never becomes healthy after several minutes:
 
 ```bash
-docker logs lineagelens-neo4j --tail 50
+docker logs lineagelens-max-neo4j --tail 50
 ```
 
 Common issues: not enough memory (Neo4j requires at least 1 GB heap), or the `NEO4J_PASSWORD` in `.env` does not match the password the container was initially started with (password is set once on first boot; to reset it, delete the Neo4j data volume and restart).

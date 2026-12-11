@@ -96,11 +96,20 @@ spec:
               value: "http://{{ include "lineagelens.fullname" . }}-backend:8787"
             - name: UPSTREAM_URL
               value: {{ .Values.proxy.upstreamUrl | default "https://api.anthropic.com" | quote }}
+            - name: PROXY_HOST
+              value: "0.0.0.0"
             - name: PROXY_PORT
               value: "8788"
-          envFrom:
-            - secretRef:
-                name: {{ include "lineagelens.fullname" . }}-secrets
+            - name: BACKEND_INGEST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "lineagelens.fullname" . }}-secrets
+                  key: PROXY_STATIC_TOKEN
+            - name: PROXY_CONNECT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "lineagelens.fullname" . }}-secrets
+                  key: PROXY_CONNECT_TOKEN
           resources:
             {{- toYaml .Values.resources.proxy | nindent 12 }}
           readinessProbe:

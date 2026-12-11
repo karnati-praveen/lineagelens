@@ -19,10 +19,15 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import log_audit_event
-from app.db.models import AgentAction, ProvenanceRecord
+from app.db.models import AgentAction
 from app.schemas.agent_actions import AgentActionItem, IngestAgentActionsResponse
 
 logger = logging.getLogger(__name__)
+
+# `rm <flags> /...` or `rm <flags> ~...`; the caller checks the flag letters
+# include both r and f. One linear pattern instead of the old alternation
+# that backtracked super-linearly on long flag strings.
+_RM_FLAGS_RE = re.compile(r"\brm\s+-([a-zA-Z]+)\s+[/~]")
 
 # Maximum JSON-serialised bytes for arguments stored per action.
 _ARGS_MAX_BYTES = 4096
@@ -114,13 +119,6 @@ def _bound_arguments(args: dict | None) -> dict | None:
 
 # ── Risky-action heuristics ───────────────────────────────────────────────────
 
-_INSTALL_PATTERNS = re.compile(
-    r"\b(npm\s+install|npm\s+i\b|yarn\s+add|pnpm\s+add|pip\s+install|pip3\s+install"
-    r"|uv\s+add|poetry\s+add|cargo\s+install|gem\s+install|go\s+get"
-    r"|apt(-get)?\s+install|brew\s+install|apk\s+add)\b",
-    re.IGNORECASE,
-)
-
 _INTERNAL_IP = re.compile(
     r"https?://(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+"
     r"|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|::1)",
@@ -175,9 +173,9 @@ def flag_risky_action(
                 patterns.append("bash_process_sub")
                 _upgrade("high")
             # Mass deletion: rm -rf / or rm -rf ~ or rm -rf ./*
-            if re.search(
-                r"\brm\s+(-[a-z]*r[a-z]*f[a-z]*|-[a-z]*f[a-z]*r[a-z]*)\s+[/~]",
-                cmd, re.IGNORECASE,
+            if any(
+                "r" in flags.lower() and "f" in flags.lower()
+                for flags in _RM_FLAGS_RE.findall(cmd)
             ):
                 patterns.append("mass_delete")
                 _upgrade("high")
@@ -420,26 +418,6 @@ async def get_session_reconstruction(
     )
     actions = list(actions_result.scalars().all())
 
-    # Look for provenance records whose payload carries this session_key.
-    # The proxy stores it under provenance_payload → provenance → sessionKey.
-    prov_result = await session.execute(
-        select(ProvenanceRecord.uuid)
-        .where(
-            ProvenanceRecord.workspace_id == workspace_id,
-        )
-    )
-    all_prov = prov_result.all()
-
-    # Filter in Python — JSONB path query syntax varies across SQLite/Postgres.
-    # For small result sets this is acceptable; a future migration can add a
-    # generated column on Postgres for indexed session_key lookups.
-    prov_uuids: list[str] = []
-    for (uuid,) in all_prov:
-        prov_uuids.append(str(uuid))
-
-    # Note: returning all workspace prov UUIDs here is intentional for now;
-    # the route handler should cross-filter by session_key from provenance_payload
-    # once we have a richer query path. For now we return the session's actions
-    # and let callers enrich with provenance links if needed.
-    # Return empty list for provenance until we have the proper index.
+    # Provenance linkage by session_key is not indexed yet, so no provenance UUIDs
+    # are returned; callers enrich separately.
     return actions, []

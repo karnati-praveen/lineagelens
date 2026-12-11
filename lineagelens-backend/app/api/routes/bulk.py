@@ -12,6 +12,7 @@ from sqlalchemy import and_, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import log_audit_event
+from app.core.csv_safety import csv_safe_cell
 from app.core.security import (
     AuthContext,
     build_record_visibility_clause,
@@ -24,7 +25,8 @@ from app.core.security import (
 )
 from app.db.models import ProvenanceRecord, ProvenanceTag
 from app.db.session import get_db_session
-from app.services.provenance_service import serialize_provenance_record
+from app.services.provenance_service import serialize_provenance_records
+from app.services.record_lifecycle_service import apply_lifecycle_event
 
 router = APIRouter(tags=["bulk"])
 logger = logging.getLogger(__name__)
@@ -93,30 +95,51 @@ async def bulk_delete(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     auth: Annotated[AuthContext, Depends(require_admin)],
 ) -> dict:
-    """Hard-delete multiple provenance records. Admin only."""
+    """Delete multiple provenance records via signed deletion tombstones. Admin only.
+
+    Same path as ``DELETE /provenance/{uuid}`` and the retention job: rows are
+    never physically removed (that dangles the next record's ``prev_hash`` and
+    orphans ``record_keys``); each is scrubbed, its encryption key is destroyed,
+    and a signed ``RecordLifecycleEvent`` keeps the chain verifiable as
+    ``validly_deleted``. Records that are already tombstoned are reported in
+    ``already_deleted`` and not re-signed.
+    """
     ensure_workspace_scope(auth, payload.workspace_id)
 
     records = await _fetch_records(session, payload.uuids, auth.workspace_id)
-    deleted_uuids = [str(r.uuid) for r in records]
+    deleted_uuids: list[str] = []
+    already_deleted: list[str] = []
 
     for record in records:
-        await session.delete(record)
+        if record.lifecycle_state == "deleted":
+            already_deleted.append(str(record.uuid))
+            continue
+        await apply_lifecycle_event(
+            session,
+            record,
+            event_type="deletion",
+            authorized_by=auth.subject,
+            reason="bulk delete",
+        )
+        deleted_uuids.append(str(record.uuid))
 
     await log_audit_event(
         session,
         workspace_id=auth.workspace_id,
         user_id=auth.subject,
         action="record.delete",
-        details={"bulk": True, "count": len(deleted_uuids), "uuids": deleted_uuids},
+        details={"bulk": True, "tombstone": True, "count": len(deleted_uuids), "uuids": deleted_uuids},
         ip_address=get_client_ip(request),
     )
 
     await session.commit()
 
-    not_found = [u for u in payload.uuids if u not in deleted_uuids]
+    handled = set(deleted_uuids) | set(already_deleted)
+    not_found = [u for u in payload.uuids if u not in handled]
     return {
         "deleted": len(deleted_uuids),
         "deleted_uuids": deleted_uuids,
+        "already_deleted": already_deleted,
         "not_found": not_found,
     }
 
@@ -204,7 +227,7 @@ async def bulk_export(
         )
 
     records = await _fetch_records(session, payload.uuids, auth.workspace_id, [access_clause])
-    serialized = [serialize_provenance_record(r) for r in records]
+    serialized = await serialize_provenance_records(session, list(records))
 
     if fmt == "json":
         return JSONResponse(content={"results": serialized, "count": len(serialized)})
@@ -222,7 +245,7 @@ async def bulk_export(
     writer = csv.DictWriter(output, fieldnames=keys, extrasaction="ignore", quoting=csv.QUOTE_ALL)
     writer.writeheader()
     for row in serialized:
-        writer.writerow({k: str(row.get(k, "")) for k in keys})
+        writer.writerow({k: csv_safe_cell(row.get(k, "")) for k in keys})
 
     return StreamingResponse(
         iter([output.getvalue()]),

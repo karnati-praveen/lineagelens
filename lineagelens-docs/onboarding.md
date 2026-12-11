@@ -27,9 +27,11 @@ LineageLens runs in one of two modes. The VS Code status bar item (bottom-right)
 
 ---
 
-## Quick Start (5 minutes)
+## Quick Start (1 minute — Hooks + Git Notes, or 5 minutes — Extension/Proxy)
 
-> **First time?** Start with Option A. The extension runs in Easy Mode immediately after install — no backend, no proxy, no API key. You can upgrade to Power Mode later without reinstalling anything.
+> **Fastest path:** Run `npm i -g https://github.com/karnati-praveen/lineagelens/releases/latest/download/lineagelens-cli.tgz` once, then `lineagelens init` inside your repo to wire Claude Code, Codex CLI, and Gemini CLI hooks into `git notes` (`refs/notes/agent-trace`) and add a PR review GitHub Action — no Docker, proxy, or account needed.
+
+> **Using an IDE (VS Code / Cursor / Windsurf)?** Start with Option A. The extension runs in Easy Mode immediately after install — no backend, no proxy, no API key. You can upgrade to Power Mode later without reinstalling anything.
 
 ### Option A: Easy Mode (zero setup, recommended first run)
 
@@ -55,7 +57,7 @@ LineageLens runs in one of two modes. The VS Code status bar item (bottom-right)
 2. Add to your shell profile (`.bashrc` / `.zshrc` / `.profile`):
    ```bash
    export ANTHROPIC_BASE_URL=http://your-proxy-host:8788   # Claude Code / Anthropic SDK
-   export OPENAI_BASE_URL=http://your-proxy-host:8788       # Codex CLI / Goose
+   export OPENAI_BASE_URL=http://your-proxy-host:8788/v1    # Codex CLI / Goose
    ```
 
 3. Open a new terminal session. The extension detects the proxy and switches to `LL: Power` in the status bar.
@@ -134,5 +136,5 @@ lineagelens config              # Show persistent config
 ## Getting Help
 
 - Dashboard status dot in the top bar shows backend health
-- `Ctrl+Shift+P` -> "LineageLens: Check Configuration" for diagnostics
+- `Ctrl+Shift+P` -> "LineageLens: Diagnostics" for extension diagnostics
 - File issues at: https://github.com/karnati-praveen/lineagelens/issues
