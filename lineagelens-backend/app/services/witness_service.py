@@ -36,6 +36,8 @@ from typing import Protocol
 from urllib import error as url_error
 from urllib import request as url_request
 
+from app.core.outbound_http import open_http
+
 logger = logging.getLogger(__name__)
 
 STATUS_WITNESSED = "witnessed"
@@ -224,7 +226,7 @@ def submit_timestamp_request(tsa_url: str, root_hash_hex: str, *, timeout: float
         method="POST",
         headers={"Content-Type": "application/timestamp-query"},
     )
-    with url_request.urlopen(req, timeout=timeout) as resp:
+    with open_http(req, timeout=timeout) as resp:
         token = resp.read()
     if not token:
         raise TimestampRefused("empty TSA response")
@@ -331,7 +333,7 @@ class SigstoreRekorBackend:
                 method="POST",
                 headers={"Content-Type": "application/json"},
             )
-            with url_request.urlopen(req, timeout=10) as resp:
+            with open_http(req, timeout=10) as resp:
                 if resp.status not in (200, 201):
                     return WitnessReceipt(
                         self.name, STATUS_FAILED, timestamp=_now_iso(), details=f"HTTP {resp.status}"
@@ -372,7 +374,7 @@ class CustomerObjectStoreBackend:
                 {"rootHash": root_hash, "algorithm": "sha256", "timestamp": _now_iso()}
             ).encode()
             req = url_request.Request(url, data=body, method="PUT", headers={"Content-Type": "application/json"})
-            with url_request.urlopen(req, timeout=10) as resp:
+            with open_http(req, timeout=10) as resp:
                 if resp.status not in (200, 201, 204):
                     return WitnessReceipt(
                         self.name, STATUS_FAILED, timestamp=_now_iso(), details=f"HTTP {resp.status}"
