@@ -13,10 +13,13 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { findGitContext, tryGit, DEFAULT_NOTES_REF } = require('../git/lineagelens-cli-git-notes');
+const { findGitContext, tryGit, DEFAULT_NOTES_REF, REMOTE_NOTES_REF } = require('../git/lineagelens-cli-git-notes');
 const { isJsonMode, out } = require('../utils/lineagelens-cli-output');
 
-const HOOK_MARKER_RE = /lineagelens(?:-cli)?\s+hook\b/;
+// Matches every form resolveHookCommand emits (and older installs):
+//   lineagelens hook …   npx --yes lineagelens-cli@2.0.0 hook …
+//   node "/abs/lineagelens-cli/bin/lineagelens-cli.js" hook …
+const HOOK_MARKER_RE = /lineagelens(?:-cli)?(?:@[\w.-]+|\.js"?)?\s+hook\b/;
 
 function hasHookMarker(text) {
   return typeof text === 'string' && HOOK_MARKER_RE.test(text);
@@ -32,14 +35,29 @@ function commandExists(bin) {
   }
 }
 
+const BIN_PATH = path.resolve(__dirname, '../../bin/lineagelens-cli.js');
+const PKG_VERSION = require('../../package.json').version;
+
+function isEphemeralInstall(binPath) {
+  // npx / pnpm dlx / yarn dlx caches are wiped at will; never pin hooks to them.
+  return /[\\/](_npx|dlx-[^\\/]*|\.yarn[\\/]berry[\\/]cache)[\\/]/i.test(binPath);
+}
+
 /**
  * Resolve the shell command string used inside agent/git hooks.
+ *
+ * Order: `lineagelens` on PATH → `node "<this checkout's bin>"` (works for a
+ * git clone or a global/local npm install without PATH set up) → pinned npx.
+ * Paths use forward slashes so the same string works in sh, Git Bash and cmd.
  */
-function resolveHookCommand(args) {
-  if (commandExists('lineagelens')) {
+function resolveHookCommand(args, { binPath = BIN_PATH, hasGlobalBin = commandExists('lineagelens') } = {}) {
+  if (hasGlobalBin) {
     return `lineagelens ${args}`;
   }
-  return `npx --yes lineagelens-cli ${args}`;
+  if (!isEphemeralInstall(binPath) && fs.existsSync(binPath)) {
+    return `node "${binPath.replace(/\\/g, '/')}" ${args}`;
+  }
+  return `npx --yes lineagelens-cli@${PKG_VERSION} ${args}`;
 }
 
 /**
@@ -144,46 +162,95 @@ function configureCodexHooks(targetBaseDir, dryRun = false) {
   return { agent: 'codex', file: hooksPath, changed };
 }
 
-/**
- * Install or append the git `post-commit` hook and configure git notes fetch refspec.
- */
-function configureGitIntegration(repoRoot, gitDir, dryRun = false) {
-  const hookPath = path.join(gitDir, 'hooks', 'post-commit');
-  const cmd = resolveHookCommand('hook --post-commit');
-  const snippet = `\n# LineageLens: attach pending AI Agent Trace notes to commit\n${cmd} || true\n`;
+const LEGACY_FETCH_REFSPEC = `+${DEFAULT_NOTES_REF}:${DEFAULT_NOTES_REF}`;
+// A wildcard refspec, unlike an exact one, does not make `git fetch` / `git pull`
+// fail with "couldn't find remote ref" before anyone has pushed notes.
+const FETCH_REFSPEC = '+refs/notes/*:refs/notes/remotes/origin/*';
 
-  let hookChanged = false;
+function postCommitSnippet(cmd) {
+  // Never block or spam a commit: the hook is best-effort by design.
+  return [
+    '',
+    '# LineageLens: attach pending AI Agent Trace notes to the new commit',
+    `${cmd} || true`,
+    '',
+  ].join('\n');
+}
+
+function prePushSnippet() {
+  // Merge teammates' notes (JSONL lines, so cat_sort_uniq is lossless) and
+  // push ours alongside the branch. Failures never block the push.
+  return [
+    '',
+    '# LineageLens: share AI provenance notes (refs/notes/agent-trace) with the remote',
+    `if [ -z "$LINEAGELENS_NOTES_PUSH" ] && git rev-parse -q --verify ${DEFAULT_NOTES_REF} >/dev/null 2>&1; then`,
+    `  if git fetch -q "$1" "+${DEFAULT_NOTES_REF}:${REMOTE_NOTES_REF}" >/dev/null 2>&1; then`,
+    `    git notes --ref=${DEFAULT_NOTES_REF} merge -q -s cat_sort_uniq ${REMOTE_NOTES_REF} >/dev/null 2>&1 || true`,
+    '  fi',
+    `  LINEAGELENS_NOTES_PUSH=1 git push -q --no-verify "$1" ${DEFAULT_NOTES_REF} >/dev/null 2>&1 || true`,
+    'fi',
+    '',
+  ].join('\n');
+}
+
+function installHookSnippet(hookPath, snippet, marker, dryRun) {
   if (fs.existsSync(hookPath)) {
     const existing = fs.readFileSync(hookPath, 'utf8');
-    if (!hasHookMarker(existing)) {
-      hookChanged = true;
-      if (!dryRun) {
-        fs.writeFileSync(hookPath, existing.replace(/\s*$/, '') + snippet, 'utf8');
-      }
-    }
-  } else {
-    hookChanged = true;
-    if (!dryRun) {
-      fs.mkdirSync(path.dirname(hookPath), { recursive: true });
-      fs.writeFileSync(hookPath, `#!/bin/sh${snippet}`, 'utf8');
-      try { fs.chmodSync(hookPath, 0o755); } catch { /* ignore on win32 */ }
-    }
+    if (marker.test(existing)) return false;
+    if (!dryRun) fs.writeFileSync(hookPath, existing.replace(/\s*$/, '') + '\n' + snippet, 'utf8');
+    return true;
+  }
+  if (!dryRun) {
+    fs.mkdirSync(path.dirname(hookPath), { recursive: true });
+    fs.writeFileSync(hookPath, `#!/bin/sh\n${snippet}`, 'utf8');
+    try { fs.chmodSync(hookPath, 0o755); } catch { /* ignore on win32 */ }
+  }
+  return true;
+}
+
+/**
+ * Install the git hooks and config that make provenance travel with the code:
+ *  - post-commit: attach pending traces to the new commit as a git note
+ *  - pre-push:    merge + push refs/notes/agent-trace with every push
+ *  - notes.rewriteRef: keep notes on amend / rebase
+ *  - origin fetch refspec into a tracking ref (never clobbers local notes)
+ */
+function configureGitIntegration(repoRoot, gitDir, dryRun = false, { hookCommand } = {}) {
+  const hooksDir = path.join(gitDir, 'hooks');
+  const hookPath = path.join(hooksDir, 'post-commit');
+  const prePushPath = path.join(hooksDir, 'pre-push');
+  const cmd = hookCommand || resolveHookCommand('hook --post-commit');
+
+  const hookChanged = installHookSnippet(hookPath, postCommitSnippet(cmd), HOOK_MARKER_RE, dryRun);
+  const prePushChanged = installHookSnippet(prePushPath, prePushSnippet(), /LineageLens: share AI provenance notes/, dryRun);
+
+  let rewriteChanged = false;
+  const rewriteRefs = tryGit(repoRoot, ['config', '--get-all', 'notes.rewriteRef']) || '';
+  if (!rewriteRefs.includes(DEFAULT_NOTES_REF)) {
+    rewriteChanged = true;
+    if (!dryRun) tryGit(repoRoot, ['config', '--add', 'notes.rewriteRef', DEFAULT_NOTES_REF]);
   }
 
   let refspecChanged = false;
   const hasOrigin = tryGit(repoRoot, ['remote', 'get-url', 'origin']);
   if (hasOrigin) {
-    const existingFetch = tryGit(repoRoot, ['config', '--get-all', 'remote.origin.fetch']) || '';
-    const notesRefspec = `+${DEFAULT_NOTES_REF}:${DEFAULT_NOTES_REF}`;
-    if (!existingFetch.includes(DEFAULT_NOTES_REF)) {
+    const existingFetch = (tryGit(repoRoot, ['config', '--get-all', 'remote.origin.fetch']) || '')
+      .split(/\r?\n/).map((l) => l.trim());
+    if (!existingFetch.includes(FETCH_REFSPEC)) {
       refspecChanged = true;
       if (!dryRun) {
-        tryGit(repoRoot, ['config', '--add', 'remote.origin.fetch', notesRefspec]);
+        if (existingFetch.includes(LEGACY_FETCH_REFSPEC)) {
+          // Older installs force-fetched straight into the local ref, which
+          // silently discarded unpushed local notes and broke `git pull` on
+          // remotes without notes. Migrate.
+          tryGit(repoRoot, ['config', '--fixed-value', '--unset', 'remote.origin.fetch', LEGACY_FETCH_REFSPEC]);
+        }
+        tryGit(repoRoot, ['config', '--add', 'remote.origin.fetch', FETCH_REFSPEC]);
       }
     }
   }
 
-  return { hookPath, hookChanged, refspecChanged };
+  return { hookPath, hookChanged, prePushPath, prePushChanged, rewriteChanged, refspecChanged };
 }
 
 /**
@@ -273,8 +340,13 @@ async function initCmd(opts = {}) {
     lines.push('', 'Git notes provenance (refs/notes/agent-trace):');
     const hookStatus = gitResult.hookChanged ? (dryRun ? 'would install' : 'installed') : 'already installed';
     lines.push(`  • post-commit hook: ${path.relative(repoRoot, gitResult.hookPath)} (${hookStatus})`);
+    const pushStatus = gitResult.prePushChanged ? (dryRun ? 'would install' : 'installed') : 'already installed';
+    lines.push(`  • pre-push hook:    ${path.relative(repoRoot, gitResult.prePushPath)} (${pushStatus}, shares notes on every push)`);
+    if (gitResult.rewriteChanged) {
+      lines.push(`  • notes.rewriteRef ${dryRun ? 'would be set' : 'set'} (notes survive amend and rebase)`);
+    }
     if (gitResult.refspecChanged) {
-      lines.push(`  • origin fetch refspec ${dryRun ? 'would configure' : 'configured'} for refs/notes/agent-trace`);
+      lines.push(`  • origin fetch refspec ${dryRun ? 'would configure' : 'configured'} (teammates' notes → ${REMOTE_NOTES_REF})`);
     }
   }
   if (workflowResult) {
@@ -286,9 +358,9 @@ async function initCmd(opts = {}) {
     '',
     'Next:',
     '  1. Edit files with Claude Code, Codex, or Gemini CLI — hooks record prompt + model locally.',
-    '  2. Commit normally — post-commit attaches Agent Trace entries to git notes.',
-    '  3. Push notes with: git push origin refs/notes/agent-trace',
-    '  4. Run locally anytime: lineagelens blame <file>  or  lineagelens pr-review --base main',
+    '  2. Commit and push normally — provenance notes travel with your commits.',
+    '  3. See who wrote what:  lineagelens blame <file>',
+    '  4. Before you merge:    lineagelens pr-review --base main',
   );
   out(lines.join('\n'));
   return summary;
@@ -302,4 +374,7 @@ module.exports = {
   configureCodexHooks,
   configureGitIntegration,
   installPrWorkflow,
+  resolveHookCommand,
+  isEphemeralInstall,
+  REMOTE_NOTES_REF,
 };

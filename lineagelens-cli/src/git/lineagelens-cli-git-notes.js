@@ -12,6 +12,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const DEFAULT_NOTES_REF = 'refs/notes/agent-trace';
+// Teammates' notes fetched from origin land here (see `lineagelens init`), so a
+// fetch never overwrites unpushed local notes. Readers merge both refs.
+const REMOTE_NOTES_REF = 'refs/notes/remotes/origin/agent-trace';
 const MAX_PENDING_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_SESSION_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -291,7 +294,23 @@ function cloneDocWithCommitAndRange(doc, fullSha, relPath, range) {
  * Read Agent Trace documents across git notes for commits in `rangeSpec`
  * (or all noted commits when rangeSpec is null).
  */
+function listNotedCommits(repoRoot, ref) {
+  const listOut = tryGit(repoRoot, ['notes', `--ref=${ref}`, 'list']);
+  if (!listOut) return [];
+  return listOut
+    .split(/\r?\n/)
+    .map((l) => l.trim().split(/\s+/)[1])
+    .filter(Boolean);
+}
+
+function isReviewedDoc(doc) {
+  return doc?.metadata?.['lineagelens.reviewed'] === true;
+}
+
 function readNotesDocs(repoRoot, { ref = DEFAULT_NOTES_REF, rangeSpec = null, maxCommits = 500 } = {}) {
+  // Local notes first, then teammates' notes fetched into the tracking ref.
+  const refs = ref === DEFAULT_NOTES_REF ? [DEFAULT_NOTES_REF, REMOTE_NOTES_REF] : [ref];
+
   let commits = [];
   if (rangeSpec) {
     const logOut = tryGit(repoRoot, ['rev-list', `--max-count=${maxCommits}`, rangeSpec]);
@@ -299,22 +318,23 @@ function readNotesDocs(repoRoot, { ref = DEFAULT_NOTES_REF, rangeSpec = null, ma
       commits = logOut.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     }
   } else {
-    const listOut = tryGit(repoRoot, ['notes', `--ref=${ref}`, 'list']);
-    if (listOut) {
-      commits = listOut
-        .split(/\r?\n/)
-        .map((l) => l.trim().split(/\s+/)[1])
-        .filter(Boolean)
-        .slice(0, maxCommits);
-    }
+    commits = [...new Set(refs.flatMap((r) => listNotedCommits(repoRoot, r)))].slice(0, maxCommits);
   }
 
   const docs = [];
   for (const sha of commits) {
-    for (const d of readNotesForCommit(repoRoot, sha, ref)) {
-      if (!d.vcs) d.vcs = { type: 'git', revision: sha };
-      docs.push(d);
+    const byId = new Map();
+    const anonymous = [];
+    for (const r of refs) {
+      for (const d of readNotesForCommit(repoRoot, sha, r)) {
+        if (!d.vcs) d.vcs = { type: 'git', revision: sha };
+        if (!d.id) { anonymous.push(d); continue; }
+        const prev = byId.get(d.id);
+        // A human review mark wins over an unreviewed copy of the same trace.
+        if (!prev || (!isReviewedDoc(prev) && isReviewedDoc(d))) byId.set(d.id, d);
+      }
     }
+    docs.push(...byId.values(), ...anonymous);
   }
   return docs;
 }
@@ -346,7 +366,11 @@ function readCommitReviewTrailers(repoRoot, rangeSpec) {
  */
 function markCommitReviewed(repoRoot, commitSha, reviewer = 'human', ref = DEFAULT_NOTES_REF) {
   const fullSha = (tryGit(repoRoot, ['rev-parse', commitSha]) || commitSha).trim();
-  const docs = readNotesForCommit(repoRoot, fullSha, ref);
+  // Reviewers usually mark a teammate's commit, whose notes only exist in the
+  // fetched tracking ref, so read the merged view and write it locally.
+  const docs = ref === DEFAULT_NOTES_REF
+    ? readNotesDocs(repoRoot, { rangeSpec: `${fullSha}^!` })
+    : readNotesForCommit(repoRoot, fullSha, ref);
   if (docs.length === 0) return 0;
   const now = new Date().toISOString();
   const updated = docs.map((d) => ({
@@ -361,6 +385,30 @@ function markCommitReviewed(repoRoot, commitSha, reviewer = 'human', ref = DEFAU
   const payload = updated.map((d) => JSON.stringify(d)).join('\n') + '\n';
   git(repoRoot, ['notes', `--ref=${ref}`, 'add', '-f', '-F', '-', fullSha], payload);
   return updated.length;
+}
+
+/**
+ * Share local notes with `remote`: fetch theirs, merge (notes are JSONL, so
+ * cat_sort_uniq never conflicts and loses nothing), then push ours.
+ * Same steps as the pre-push hook that `lineagelens init` installs.
+ * @returns {{ pushed: boolean, error?: string }}
+ */
+function shareNotes(repoRoot, remote = 'origin', ref = DEFAULT_NOTES_REF) {
+  if (!tryGit(repoRoot, ['remote', 'get-url', remote])) {
+    return { pushed: false, error: `no remote named "${remote}"` };
+  }
+  if (tryGit(repoRoot, ['fetch', '-q', remote, `+${ref}:${REMOTE_NOTES_REF}`]) !== null) {
+    tryGit(repoRoot, ['notes', `--ref=${ref}`, 'merge', '-q', '-s', 'cat_sort_uniq', REMOTE_NOTES_REF]);
+  }
+  try {
+    execFileSync('git', ['push', '-q', '--no-verify', remote, ref], {
+      cwd: repoRoot, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8',
+      env: { ...process.env, LINEAGELENS_NOTES_PUSH: '1' },
+    });
+    return { pushed: true };
+  } catch (e) {
+    return { pushed: false, error: String(e.stderr || e.message).trim().split('\n').pop() };
+  }
 }
 
 /**
@@ -400,6 +448,7 @@ function parseUnifiedZeroDiff(diffText) {
 
 module.exports = {
   DEFAULT_NOTES_REF,
+  REMOTE_NOTES_REF,
   git,
   tryGit,
   findGitContext,
@@ -415,6 +464,7 @@ module.exports = {
   readNotesDocs,
   readCommitReviewTrailers,
   markCommitReviewed,
+  shareNotes,
   parseUnifiedZeroDiff,
   findRangeInText,
 };

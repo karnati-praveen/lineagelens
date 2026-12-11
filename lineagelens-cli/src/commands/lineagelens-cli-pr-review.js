@@ -316,18 +316,61 @@ function analyzePrProvenance({ diffFiles, docs, reviewTrailers = new Map(), prAp
   };
 }
 
+// What a reviewer should actually check for each risk signal. A list of
+// concrete questions is more useful than a severity label.
+const REVIEW_CHECKS = {
+  secrets: 'Is a real credential committed? Move it to a secret store and rotate it.',
+  auth: 'Can any path skip the check (early return, missing `await`, wrong comparison)? Are tokens validated, not just decoded?',
+  crypto: 'Is the algorithm current (no MD5/SHA-1/ECB)? Are keys, IVs and salts random and never hard-coded?',
+  shell: 'Can user input reach the command? Prefer argument arrays over shell strings.',
+  eval: 'Can user input reach `eval` / `exec` / `new Function`? Is there a non-dynamic alternative?',
+  sql: 'Is every value passed as a bound parameter rather than concatenated or interpolated into the query?',
+  bypass: 'Is disabling this check justified? TLS verification and type checks should almost never be off.',
+  ci: 'Does the workflow gain new permissions, secrets or untrusted `pull_request_target` inputs?',
+  deps: 'Is each new package real, maintained and spelled correctly (typosquatting / hallucinated names)?',
+};
+
+const FOOTER = '<sub>[LineageLens](https://github.com/karnati-praveen/lineagelens) · provenance from agent hooks + git notes · updates on every push</sub>';
+
+function rangesOf(lineNumbers) {
+  const sorted = [...new Set(lineNumbers)].sort((a, b) => a - b);
+  const out = [];
+  for (const n of sorted) {
+    const last = out[out.length - 1];
+    if (last && n === last[1] + 1) last[1] = n;
+    else out.push([n, n]);
+  }
+  return out;
+}
+
+/**
+ * Line ranges as text, or as links to the PR head when `repo` + `headSha` are known.
+ */
+function formatLineLinks(filePath, lineNumbers, { repo, headSha } = {}) {
+  if (!repo || !headSha) return `L${formatLineRanges(lineNumbers)}`;
+  const encoded = filePath.split('/').map(encodeURIComponent).join('/');
+  return rangesOf(lineNumbers)
+    .map(([a, b]) => {
+      const label = a === b ? `L${a}` : `L${a}-${b}`;
+      const anchor = a === b ? `#L${a}` : `#L${a}-L${b}`;
+      return `[${label}](https://github.com/${repo}/blob/${headSha}/${encoded}${anchor})`;
+    })
+    .join(', ');
+}
+
 /**
  * Render the Markdown PR comment.
+ * @param {object} summary  output of analyzePrProvenance
+ * @param {{repo?: string, headSha?: string}} [links]  enables clickable line links
  */
-function renderPrComment(summary) {
-  const lines = [COMMENT_MARKER, '## LineageLens AI Provenance Review', ''];
+function renderPrComment(summary, links = {}) {
+  const lines = [COMMENT_MARKER, '## LineageLens · AI provenance review', ''];
 
   if (summary.totalAiLines === 0) {
     lines.push(
-      `No AI-attributed lines detected across **${summary.totalAddedLines}** added line(s) in this PR.`,
+      `No AI-attributed lines in the **${summary.totalAddedLines}** line(s) this PR adds.`,
       '',
-      '---',
-      '*Powered by [LineageLens](https://github.com/karnati-praveen/lineagelens) — agent hooks + git notes.*',
+      FOOTER,
     );
     return lines.join('\n');
   }
@@ -350,18 +393,31 @@ function renderPrComment(summary) {
     );
   }
 
-  lines.push('| File | AI Lines | Unreviewed | Model / Tool | Risk Signals |');
+  lines.push('| File | AI lines | Unreviewed | Model (tool) | Risk |');
   lines.push('|---|---|---|---|---|');
   for (const f of summary.files) {
-    const aiRange = `${f.aiLines.length} (L${formatLineRanges(f.aiLines)})`;
+    const aiRange = `${f.aiLines.length} (${formatLineLinks(f.filePath, f.aiLines, links)})`;
     const unrev = f.unreviewedLines.length === 0
-      ? 'Reviewed'
-      : `**${f.unreviewedLines.length}** (L${formatLineRanges(f.unreviewedLines)})`;
+      ? '✅ reviewed'
+      : `**${f.unreviewedLines.length}** (${formatLineLinks(f.filePath, f.unreviewedLines, links)})`;
     const models = f.models.join(', ');
     const risks = f.riskSignals.length > 0
-      ? f.riskSignals.map((s) => `\`${s.id}\` (${s.severity})`).join(', ')
+      ? f.riskSignals.map((s) => `\`${s.id}\` ${s.severity === 'high' ? '🔴' : '🟡'}`).join(' ')
       : '—';
     lines.push(`| \`${f.filePath}\` | ${aiRange} | ${unrev} | ${models} | ${risks} |`);
+  }
+
+  // Reviewer checklist: one concrete question per (file, unreviewed risk).
+  const checklist = [];
+  for (const f of summary.files) {
+    if (f.unreviewedLines.length === 0) continue;
+    for (const s of f.riskSignals) {
+      const question = REVIEW_CHECKS[s.id] || s.message || 'Review this change carefully.';
+      checklist.push(`- [ ] **\`${f.filePath}\`** · ${s.message || s.id}: ${question}`);
+    }
+  }
+  if (checklist.length > 0) {
+    lines.push('', '### Reviewer checklist', '', ...checklist);
   }
 
   const filesWithPrompts = summary.files.filter((f) => f.prompts.length > 0);
@@ -377,8 +433,36 @@ function renderPrComment(summary) {
     lines.push('</details>');
   }
 
-  lines.push('', '---', '*Powered by [LineageLens](https://github.com/karnati-praveen/lineagelens) — agent hooks + git notes.*');
+  if (summary.totalUnreviewedAiLines > 0) {
+    lines.push(
+      '',
+      '<details><summary>How to mark AI code as reviewed</summary>',
+      '',
+      'Any one of these clears the lines above on the next run:',
+      '- Approve this pull request.',
+      '- Add a `Reviewed-by: Your Name` trailer to the commit message.',
+      '- Run `lineagelens mark-reviewed <commit>` and push (`git push` shares the note).',
+      '</details>',
+    );
+  }
+
+  lines.push('', FOOTER);
   return lines.join('\n');
+}
+
+/**
+ * Append the report to the GitHub Actions job summary when running in CI.
+ * Works for fork PRs too, where the token cannot write comments.
+ */
+function writeJobSummary(markdown) {
+  const file = process.env.GITHUB_STEP_SUMMARY;
+  if (!file) return false;
+  try {
+    fs.appendFileSync(file, markdown.replace(COMMENT_MARKER, '').trimStart() + '\n');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -434,7 +518,8 @@ async function prReviewCmd(opts = {}) {
   }
 
   const summary = analyzePrProvenance({ diffFiles, docs, reviewTrailers, prApprovedBy });
-  const markdown = renderPrComment(summary);
+  const markdown = renderPrComment(summary, { repo, headSha: repo ? resolvedHead : null });
+  writeJobSummary(markdown);
 
   let commentResult = null;
   if (opts.comment) {
@@ -442,7 +527,14 @@ async function prReviewCmd(opts = {}) {
       err('Cannot post PR comment: GITHUB_TOKEN, GITHUB_REPOSITORY, and --pr are required.');
       process.exit(1);
     }
-    commentResult = await upsertGitHubPrComment({ repo, prNumber, token, body: markdown });
+    try {
+      commentResult = await upsertGitHubPrComment({ repo, prNumber, token, body: markdown });
+    } catch (e) {
+      // Fork PRs get a read-only token. The job summary still has the report,
+      // so a missing comment must not fail the check.
+      commentResult = { action: 'skipped', error: e.message };
+      if (!isJsonMode()) console.warn(`lineagelens: could not post PR comment (${e.message}); see the job summary.`);
+    }
   }
 
   if (isJsonMode()) {
@@ -465,5 +557,7 @@ module.exports = {
   renderPrComment,
   matchDocLines,
   formatLineRanges,
+  formatLineLinks,
+  REVIEW_CHECKS,
   COMMENT_MARKER,
 };

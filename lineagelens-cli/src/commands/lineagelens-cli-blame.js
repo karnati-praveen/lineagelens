@@ -71,6 +71,7 @@ function renderBlame(filePath, blame, stats, palette, statsOnly) {
   }
   if (stats.aiLines === 0) {
     lines.push(palette.dim('   No provenance records matched this file’s current contents.'));
+    lines.push(palette.dim('   Teammates’ notes arrive with `git fetch`; new AI edits are recorded once `lineagelens init` has run.'));
   }
   return lines.join('\n');
 }
@@ -136,7 +137,7 @@ async function blame(file, opts) {
     err(palette.dim(`note: ${warning}`));
   }
   const rel = path.relative(process.cwd(), targetPath);
-  const displayPath = rel && !rel.startsWith('..') ? rel : targetPath;
+  const displayPath = (rel && !rel.startsWith('..') ? rel : targetPath).replace(/\\/g, '/');
   out(renderBlame(displayPath, result, stats, palette, !!opts.stats));
 }
 

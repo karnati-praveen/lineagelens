@@ -17,7 +17,7 @@ const { report } = require('../src/commands/lineagelens-cli-report');
 const { initCmd } = require('../src/commands/lineagelens-cli-init');
 const { hookCmd } = require('../src/commands/lineagelens-cli-hook');
 const { prReviewCmd } = require('../src/commands/lineagelens-cli-pr-review');
-const { findGitContext, markCommitReviewed } = require('../src/git/lineagelens-cli-git-notes');
+const { findGitContext, tryGit, markCommitReviewed, shareNotes } = require('../src/git/lineagelens-cli-git-notes');
 const { setJsonMode, isJsonMode, out, err } = require('../src/utils/lineagelens-cli-output');
 const { getActiveMode } = require('../src/utils/lineagelens-cli-config');
 const pkg = require('../package.json');
@@ -59,112 +59,23 @@ const program = new Command();
 
 program
   .name('lineagelens')
-  .description('Manage LineageLens Plus and Max backends')
+  .description('Know which lines AI wrote, which model and prompt produced them, and whether a human reviewed them.')
   .version(pkg.version)
   .option('--json', 'Output results as JSON', false)
   .option('-y, --yes', 'Non-interactive mode: answer all prompts with defaults', false)
   .hook('preAction', (thisCommand) => {
     const opts = thisCommand.opts();
     setJsonMode(!!opts.json);
-  });
+  })
+  .addHelpText('after', `
+Get started (about a minute, no account, no server):
+  $ lineagelens init                 hook Claude Code / Codex / Gemini CLI into git notes
+  $ lineagelens blame src/app.py     which AI wrote each line, with model and prompt
+  $ lineagelens report               how much of this repo AI wrote, and what is unreviewed
+  $ lineagelens pr-review --base main   the PR comment, locally
 
-program
-  .command('start')
-  .description('Start the LineageLens backend')
-  .option('-m, --mode <mode>', 'Backend mode: plus | max')
-  .action(async (opts) => {
-    const globalOpts = program.opts();
-    const mode = resolveMode(opts.mode, 'plus');
-    assertMode(mode);
-    await start(mode, { nonInteractive: !!globalOpts.yes });
-  });
-
-program
-  .command('stop')
-  .description('Stop the LineageLens backend')
-  .option('-m, --mode <mode>', 'Backend mode: plus | max')
-  .option('-v, --volumes', 'Also remove persistent volumes (wipes data)', false)
-  .option('--confirm-wipe', 'Required when using --volumes: confirms permanent data deletion', false)
-  .action((opts) => {
-    const mode = resolveMode(opts.mode, 'plus');
-    assertMode(mode);
-    stop(mode, opts);
-  });
-
-program
-  .command('status')
-  .description('Show running container status for all configured modes')
-  .option('-m, --mode <mode>', 'Limit to a specific mode: plus | max')
-  .action((opts) => {
-    if (opts.mode) assertMode(opts.mode);
-    status(opts);
-  });
-
-program
-  .command('logs')
-  .description('Tail logs from a running backend')
-  .option('-m, --mode <mode>', 'Backend mode: plus | max')
-  .option('-s, --service <service>', 'Filter to one service: backend | proxy | postgres | neo4j')
-  .option('-n, --tail <lines>', 'Number of lines to show from the end', '100')
-  .action((opts) => {
-    const mode = resolveMode(opts.mode, 'plus');
-    assertMode(mode);
-    opts.mode = mode;
-    logs(opts);
-  });
-
-program
-  .command('restart')
-  .description('Stop then start the LineageLens backend (data preserved)')
-  .option('-m, --mode <mode>', 'Backend mode: plus | max')
-  .action(async (opts) => {
-    const mode = resolveMode(opts.mode, 'plus');
-    assertMode(mode);
-    await restart(mode, opts);
-  });
-
-program
-  .command('update')
-  .description('Pull latest images and recreate containers (data preserved)')
-  .option('-m, --mode <mode>', 'Backend mode: plus | max')
-  .action(async (opts) => {
-    const mode = resolveMode(opts.mode, 'plus');
-    assertMode(mode);
-    await update(mode);
-  });
-
-program
-  .command('backup')
-  .description('Dump the Postgres database to a local file')
-  .option('-m, --mode <mode>', 'Backend mode: plus | max')
-  .option('-o, --output <file>', 'Output file path (default: lineagelens-backup-<mode>-<timestamp>.dump)')
-  .action((opts) => {
-    const mode = resolveMode(opts.mode, 'plus');
-    assertMode(mode);
-    backup(mode, opts);
-  });
-
-program
-  .command('upgrade')
-  .description('Safely upgrade: backup DB, pull new images, force-recreate containers, health check')
-  .option('-m, --mode <mode>', 'Backend mode: plus | max')
-  .action(async (opts) => {
-    const globalOpts = program.opts();
-    const mode = resolveMode(opts.mode, 'plus');
-    assertMode(mode);
-    await upgrade(mode, { nonInteractive: !!globalOpts.yes });
-  });
-
-program
-  .command('rollback')
-  .description('Restore database from a dump file: stop backend, pg_restore, restart, health check')
-  .option('-m, --mode <mode>', 'Backend mode: plus | max')
-  .option('-f, --file <file>', 'Path to the .dump file to restore from')
-  .action(async (opts) => {
-    const mode = resolveMode(opts.mode, 'plus');
-    assertMode(mode);
-    await rollback(mode, opts);
-  });
+start / stop / status / logs / restart / update / backup / upgrade / rollback
+manage the optional self-hosted team server (Plus / Max, needs Docker).`);
 
 program
   .command('blame <file>')
@@ -205,7 +116,7 @@ program
   .option('--global', 'Install agent hooks into your home directory (~/.claude, ~/.codex, ~/.gemini)', false)
   .option('--agents <list>', 'Comma-separated agents to configure: claude,codex,gemini')
   .option('--no-action', 'Skip creating .github/workflows/lineagelens-pr-review.yml')
-  .option('--no-git', 'Skip installing git post-commit hook and notes fetch config')
+  .option('--no-git', 'Skip the git hooks (post-commit, pre-push) and notes config')
   .option('--dry-run', 'Show what would be configured without writing files', false)
   .action(async (opts) => {
     await initCmd(opts);
@@ -244,8 +155,10 @@ program
 
 program
   .command('mark-reviewed [commit]')
-  .description('Mark AI Agent Trace notes on a commit (default HEAD) as human-reviewed')
-  .option('--reviewer <name>', 'Reviewer identity', process.env.USER || process.env.USERNAME || 'human')
+  .description('Mark the AI code in a commit (default HEAD) as human-reviewed and share it with the team')
+  .option('--reviewer <name>', 'Reviewer identity (default: git config user.name)')
+  .option('--remote <name>', 'Remote to share the review mark with', 'origin')
+  .option('--no-push', 'Only record the review locally')
   .action((commit, opts) => {
     const ctx = findGitContext(process.cwd());
     if (!ctx) {
@@ -253,12 +166,122 @@ program
       process.exit(1);
     }
     const sha = commit || 'HEAD';
-    const count = markCommitReviewed(ctx.repoRoot, sha, opts.reviewer);
+    const reviewer = opts.reviewer
+      || (tryGit(ctx.repoRoot, ['config', 'user.name']) || '').trim()
+      || process.env.USER || process.env.USERNAME || 'human';
+    const count = markCommitReviewed(ctx.repoRoot, sha, reviewer);
+    const shared = count > 0 && opts.push ? shareNotes(ctx.repoRoot, opts.remote) : null;
     if (isJsonMode()) {
-      out({ ok: true, commit: sha, updatedNotes: count, reviewer: opts.reviewer });
-    } else {
-      out(`Marked ${count} Agent Trace note(s) on ${sha} as reviewed by ${opts.reviewer}.`);
+      out({ ok: true, commit: sha, updatedNotes: count, reviewer, shared });
+      return;
     }
+    if (count === 0) {
+      out(`No AI provenance notes on ${sha}; nothing to mark. (Run \`git fetch\` to get teammates' notes.)`);
+      return;
+    }
+    out(`Marked ${count} AI trace(s) on ${sha} as reviewed by ${reviewer}.`);
+    if (shared?.pushed) out(`Shared with ${opts.remote}; the PR check will pick it up on its next run.`);
+    else if (shared) out(`Not shared (${shared.error}). Run \`git push ${opts.remote} refs/notes/agent-trace\` later.`);
+  });
+
+// Self-hosted team server (Plus / Max, Docker)
+
+program
+  .command('start')
+  .description('[server] Start the LineageLens backend')
+  .option('-m, --mode <mode>', 'Backend mode: plus | max')
+  .action(async (opts) => {
+    const globalOpts = program.opts();
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    await start(mode, { nonInteractive: !!globalOpts.yes });
+  });
+
+program
+  .command('stop')
+  .description('[server] Stop the LineageLens backend')
+  .option('-m, --mode <mode>', 'Backend mode: plus | max')
+  .option('-v, --volumes', 'Also remove persistent volumes (wipes data)', false)
+  .option('--confirm-wipe', 'Required when using --volumes: confirms permanent data deletion', false)
+  .action((opts) => {
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    stop(mode, opts);
+  });
+
+program
+  .command('status')
+  .description('[server] Show running container status for all configured modes')
+  .option('-m, --mode <mode>', 'Limit to a specific mode: plus | max')
+  .action((opts) => {
+    if (opts.mode) assertMode(opts.mode);
+    status(opts);
+  });
+
+program
+  .command('logs')
+  .description('[server] Tail logs from a running backend')
+  .option('-m, --mode <mode>', 'Backend mode: plus | max')
+  .option('-s, --service <service>', 'Filter to one service: backend | proxy | postgres | neo4j')
+  .option('-n, --tail <lines>', 'Number of lines to show from the end', '100')
+  .action((opts) => {
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    opts.mode = mode;
+    logs(opts);
+  });
+
+program
+  .command('restart')
+  .description('[server] Stop then start the LineageLens backend (data preserved)')
+  .option('-m, --mode <mode>', 'Backend mode: plus | max')
+  .action(async (opts) => {
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    await restart(mode, opts);
+  });
+
+program
+  .command('update')
+  .description('[server] Pull latest images and recreate containers (data preserved)')
+  .option('-m, --mode <mode>', 'Backend mode: plus | max')
+  .action(async (opts) => {
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    await update(mode);
+  });
+
+program
+  .command('backup')
+  .description('[server] Dump the Postgres database to a local file')
+  .option('-m, --mode <mode>', 'Backend mode: plus | max')
+  .option('-o, --output <file>', 'Output file path (default: lineagelens-backup-<mode>-<timestamp>.dump)')
+  .action((opts) => {
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    backup(mode, opts);
+  });
+
+program
+  .command('upgrade')
+  .description('[server] Safely upgrade: backup DB, pull new images, force-recreate containers, health check')
+  .option('-m, --mode <mode>', 'Backend mode: plus | max')
+  .action(async (opts) => {
+    const globalOpts = program.opts();
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    await upgrade(mode, { nonInteractive: !!globalOpts.yes });
+  });
+
+program
+  .command('rollback')
+  .description('[server] Restore database from a dump file: stop backend, pg_restore, restart, health check')
+  .option('-m, --mode <mode>', 'Backend mode: plus | max')
+  .option('-f, --file <file>', 'Path to the .dump file to restore from')
+  .action(async (opts) => {
+    const mode = resolveMode(opts.mode, 'plus');
+    assertMode(mode);
+    await rollback(mode, opts);
   });
 
 program

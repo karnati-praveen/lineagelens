@@ -204,6 +204,12 @@ test('end-to-end: hook captures prompt+model, post-commit attaches git note, bla
     assert.ok(md.includes('5 of 5'));
     assert.ok(md.includes('claude-opus-4-5'));
     assert.ok(md.includes('add verifyJwt helper for auth middleware'));
+    // Reviewer gets a concrete question for the auth risk and instructions to clear it.
+    assert.match(md, /### Reviewer checklist[\s\S]*- \[ \] \*\*`src\/auth\.js`\*\*.*skip the check/);
+    assert.ok(md.includes('lineagelens mark-reviewed <commit>'));
+    // With repo + head SHA, line ranges become links to the exact lines.
+    const linked = renderPrComment(analysis, { repo: 'acme/app', headSha });
+    assert.ok(linked.includes(`](https://github.com/acme/app/blob/${headSha}/src/auth.js#L1-L5)`));
 
     // 6. Marking commit reviewed clears unreviewed lines
     const updated = markCommitReviewed(repo, headSha, 'alice');
@@ -245,7 +251,17 @@ test('initCmd configures agents, preserves existing settings/hooks, and is idemp
 
     const hookScript = fs.readFileSync(postCommit, 'utf8');
     assert.ok(hookScript.includes('echo existing-hook'));
-    assert.match(hookScript, /lineagelens(?:-cli)? hook --post-commit/);
+    assert.match(hookScript, /lineagelens(?:-cli)?(?:@[\w.-]+|\.js"?)? hook --post-commit \|\| true/);
+    // Must never depend on an unpublished npm package being fetchable.
+    assert.doesNotMatch(hookScript, /npx --yes lineagelens-cli hook/);
+
+    const prePush = fs.readFileSync(path.join(repo, '.git', 'hooks', 'pre-push'), 'utf8');
+    assert.match(prePush, /git push -q --no-verify "\$1" refs\/notes\/agent-trace/);
+    assert.match(prePush, /merge -q -s cat_sort_uniq/);
+    assert.equal(
+      execFileSync('git', ['config', '--get', 'notes.rewriteRef'], { cwd: repo, encoding: 'utf8' }).trim(),
+      'refs/notes/agent-trace',
+    );
 
     assert.ok(fs.existsSync(path.join(repo, '.codex', 'hooks.json')));
     assert.ok(fs.existsSync(path.join(repo, '.gemini', 'settings.json')));
@@ -255,7 +271,11 @@ test('initCmd configures agents, preserves existing settings/hooks, and is idemp
     const res2 = await initCmd({ cwd: repo, homeDir: repo, agents: 'claude,codex,gemini' });
     assert.ok(res2.agents.every((a) => a.changed === false));
     assert.equal(res2.git.hookChanged, false);
+    assert.equal(res2.git.prePushChanged, false);
+    assert.equal(res2.git.rewriteChanged, false);
     assert.equal(res2.workflow.changed, false);
+    const claudeAgain = JSON.parse(fs.readFileSync(path.join(claudeDir, 'settings.json'), 'utf8'));
+    assert.equal(claudeAgain.hooks.PostToolUse.length, 1);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
@@ -275,5 +295,118 @@ test('configureClaudeHooks / Gemini / Codex work outside a git repo', () => {
     assert.equal(configureClaudeHooks(dir).changed, false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('readNotesDocs merges local and teammate (tracking-ref) notes; a review mark wins', () => {
+  const { readNotesDocs, REMOTE_NOTES_REF } = require('../src/git/lineagelens-cli-git-notes');
+  const repo = makeTempRepo();
+  try {
+    const sha = gitRun(repo, ['rev-parse', 'HEAD']);
+    const mine = { id: 'trace-a', metadata: {} };
+    const theirsSame = { id: 'trace-a', metadata: { 'lineagelens.reviewed': true } };
+    const theirsOther = { id: 'trace-b', metadata: {} };
+    const addNote = (ref, docs) => execFileSync(
+      'git', ['notes', `--ref=${ref}`, 'add', '-f', '-F', '-', sha],
+      { cwd: repo, input: docs.map((d) => JSON.stringify(d)).join('\n') + '\n' },
+    );
+    addNote(DEFAULT_NOTES_REF, [mine]);
+    addNote(REMOTE_NOTES_REF, [theirsSame, theirsOther]);
+
+    const docs = readNotesDocs(repo);
+    const byId = Object.fromEntries(docs.map((d) => [d.id, d]));
+    assert.deepEqual(Object.keys(byId).sort(), ['trace-a', 'trace-b']);
+    assert.equal(byId['trace-a'].metadata['lineagelens.reviewed'], true);
+
+    // A range query sees the same merged view.
+    assert.equal(readNotesDocs(repo, { rangeSpec: 'HEAD' }).length, 2);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('resolveHookCommand never pins hooks to an npx cache and the marker recognises every form', () => {
+  const { resolveHookCommand } = require('../src/commands/lineagelens-cli-init');
+  const marker = /lineagelens(?:-cli)?(?:@[\w.-]+|\.js"?)?\s+hook\b/;
+
+  assert.equal(resolveHookCommand('hook --post-commit', { hasGlobalBin: true }), 'lineagelens hook --post-commit');
+
+  const local = resolveHookCommand('hook --post-commit', { hasGlobalBin: false });
+  assert.match(local, /^node ".*\/bin\/lineagelens-cli\.js" hook --post-commit$/);
+  assert.ok(!local.includes('\\'), 'paths must use forward slashes');
+
+  const cached = resolveHookCommand('hook --agent claude', {
+    hasGlobalBin: false,
+    binPath: path.join(os.tmpdir(), '_npx', 'abc', 'node_modules', 'lineagelens-cli', 'bin', 'lineagelens-cli.js'),
+  });
+  assert.match(cached, /^npx --yes lineagelens-cli@\d+\.\d+\.\d+ hook --agent claude$/);
+
+  for (const cmd of ['lineagelens hook --x', local, cached, 'npx --yes lineagelens-cli hook --x']) {
+    assert.match(cmd, marker);
+  }
+});
+
+test('post-commit and pre-push hooks run end to end: notes attach, push to the remote, survive amend', async () => {
+  const { configureGitIntegration } = require('../src/commands/lineagelens-cli-init');
+  const repo = makeTempRepo();
+  const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'll-remote-'));
+  try {
+    gitRun(remote, ['init', '--bare']);
+    gitRun(repo, ['remote', 'add', 'origin', remote]);
+    const res = configureGitIntegration(repo, path.join(repo, '.git'));
+    assert.equal(res.prePushChanged, true);
+    assert.equal(res.rewriteChanged, true);
+    assert.equal(res.refspecChanged, true);
+
+    fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+    const code = 'def login(user, pw):\n    return check_password(user, pw)\n';
+    fs.writeFileSync(path.join(repo, 'src', 'auth.py'), code, 'utf8');
+    await hookCmd({
+      file: path.join(repo, 'src', 'auth.py'), code, model: 'claude-test', prompt: 'add login', agent: 'claude',
+    });
+    gitRun(repo, ['add', '.']);
+    gitRun(repo, ['commit', '-m', 'add login']);
+    const sha = gitRun(repo, ['rev-parse', 'HEAD']);
+    assert.equal(readNotesForCommit(repo, sha).length, 1, 'post-commit hook attached the note');
+
+    gitRun(repo, ['commit', '--amend', '-m', 'add login (amended)']);
+    const amended = gitRun(repo, ['rev-parse', 'HEAD']);
+    assert.notEqual(amended, sha);
+    assert.equal(readNotesForCommit(repo, amended).length, 1, 'notes.rewriteRef carried the note across amend');
+
+    const branch = gitRun(repo, ['rev-parse', '--abbrev-ref', 'HEAD']);
+    gitRun(repo, ['push', 'origin', branch]);
+    const remoteNotes = gitRun(remote, ['notes', '--ref=agent-trace', 'list']);
+    assert.ok(remoteNotes.includes(amended), 'pre-push hook pushed refs/notes/agent-trace');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(remote, { recursive: true, force: true });
+  }
+});
+
+test("mark-reviewed works on a teammate's commit whose notes were only fetched, and shareNotes pushes it", () => {
+  const { REMOTE_NOTES_REF, shareNotes, readNotesDocs } = require('../src/git/lineagelens-cli-git-notes');
+  const repo = makeTempRepo();
+  const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'll-remote-'));
+  try {
+    gitRun(remote, ['init', '--bare']);
+    gitRun(repo, ['remote', 'add', 'origin', remote]);
+    const sha = gitRun(repo, ['rev-parse', 'HEAD']);
+    // Teammate's note exists only in the fetched tracking ref.
+    execFileSync('git', ['notes', `--ref=${REMOTE_NOTES_REF}`, 'add', '-f', '-F', '-', sha], {
+      cwd: repo, input: JSON.stringify({ id: 'teammate-trace', metadata: {} }) + '\n',
+    });
+
+    assert.equal(markCommitReviewed(repo, sha, 'alice'), 1);
+    const [doc] = readNotesDocs(repo);
+    assert.equal(doc.metadata['lineagelens.reviewed'], true);
+    assert.equal(doc.metadata['lineagelens.reviewedBy'], 'alice');
+
+    assert.deepEqual(shareNotes(repo, 'origin'), { pushed: true });
+    const pushed = gitRun(remote, ['notes', '--ref=agent-trace', 'show', sha]);
+    assert.match(pushed, /"lineagelens.reviewed":true/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(remote, { recursive: true, force: true });
   }
 });

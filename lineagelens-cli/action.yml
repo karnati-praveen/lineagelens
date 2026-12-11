@@ -1,0 +1,85 @@
+name: LineageLens PR review
+description: >-
+  Comment on pull requests with which added lines were written by AI (model,
+  prompt, tool), which are still unreviewed, and a reviewer checklist for the
+  risky ones. Reads provenance from git notes (refs/notes/agent-trace).
+author: Karnati Praveen
+branding:
+  icon: git-pull-request
+  color: purple
+
+inputs:
+  github-token:
+    description: Token used to read approvals and post the PR comment.
+    default: ${{ github.token }}
+  comment:
+    description: Post or update a single PR comment (true/false). The job summary is always written.
+    default: "true"
+  fail-on-unreviewed:
+    description: Fail the check while any AI-written line is unreviewed.
+    default: "false"
+  fail-on-high-risk:
+    description: Fail the check while unreviewed AI lines touch auth, secrets, crypto, shell or eval.
+    default: "false"
+  base:
+    description: Base commit. Defaults to the pull request base SHA.
+    default: ""
+  head:
+    description: Head commit. Defaults to the pull request head SHA.
+    default: ""
+
+outputs:
+  ai-lines:
+    description: Number of added lines attributed to AI.
+    value: ${{ steps.review.outputs.ai-lines }}
+  unreviewed-ai-lines:
+    description: Number of AI-written lines with no human review signal.
+    value: ${{ steps.review.outputs.unreviewed-ai-lines }}
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch provenance notes
+      shell: bash
+      run: |
+        if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+          git fetch --quiet --unshallow origin || true
+        fi
+        git fetch --quiet origin "+refs/notes/agent-trace:refs/notes/agent-trace" \
+          || echo "::notice title=LineageLens::No provenance notes on the remote yet. Run 'lineagelens init' locally; notes are pushed with every git push."
+
+    - name: Install LineageLens CLI
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci --omit=dev --no-audit --no-fund --loglevel=error
+
+    - name: Review AI provenance
+      id: review
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        LL_BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
+        LL_HEAD: ${{ inputs.head || github.event.pull_request.head.sha || github.sha }}
+        LL_PR: ${{ github.event.pull_request.number }}
+        LL_COMMENT: ${{ inputs.comment }}
+        LL_FAIL_UNREVIEWED: ${{ inputs.fail-on-unreviewed }}
+        LL_FAIL_HIGH_RISK: ${{ inputs.fail-on-high-risk }}
+      run: |
+        CLI="node ${GITHUB_ACTION_PATH}/bin/lineagelens-cli.js"
+        args=(pr-review --base "$LL_BASE" --head "$LL_HEAD")
+        [ -n "$LL_PR" ] && args+=(--pr "$LL_PR")
+        [ "$LL_COMMENT" = "true" ] && [ -n "$LL_PR" ] && args+=(--comment)
+        [ "$LL_FAIL_UNREVIEWED" = "true" ] && args+=(--fail-on-unreviewed)
+        [ "$LL_FAIL_HIGH_RISK" = "true" ] && args+=(--fail-on-high-risk)
+
+        set +e
+        $CLI --json "${args[@]}" > "$RUNNER_TEMP/lineagelens.json"
+        status=$?
+        set -e
+        node -e '
+          const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+          const s = r.summary || {};
+          console.log(`ai-lines=${s.totalAiLines || 0}`);
+          console.log(`unreviewed-ai-lines=${s.totalUnreviewedAiLines || 0}`);
+        ' "$RUNNER_TEMP/lineagelens.json" >> "$GITHUB_OUTPUT"
+        exit $status
