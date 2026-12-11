@@ -23,7 +23,7 @@ missing layer — the origin and intent of AI-assisted code — at the moment of
 
 There are three capture paths, used independently or together:
 
-- **Agent hooks + `git notes` (zero setup, recommended)** — `npx lineagelens-cli init`
+- **Agent hooks + `git notes` (zero setup, recommended)** — `lineagelens init`
   wires lightweight hooks for **Claude Code**, **Codex CLI**, and **Gemini CLI** that
   record the prompt, model, and diff directly into `refs/notes/agent-trace` in git.
   No Docker, no proxy, no server, and a GitHub Action flags **unreviewed AI lines** right on your PRs.
@@ -65,19 +65,51 @@ The full tier capability matrix is the single source of truth in
 ### Hooks + Git Notes — 1-minute setup (no Docker or account)
 
 ```bash
-npx lineagelens-cli init
+npm i -g https://github.com/karnati-praveen/lineagelens/releases/latest/download/lineagelens-cli.tgz
+cd your-repo && lineagelens init
 ```
 
-`init` detects **Claude Code**, **Codex CLI**, and **Gemini CLI**, adds `lineagelens hook`
-non-destructively, installs a `post-commit` hook that attaches Agent Trace entries to
-`git notes` (`refs/notes/agent-trace`), and adds `.github/workflows/lineagelens-pr-review.yml`
-so reviewers see which PR lines AI wrote, from what prompt, and which lines remain unreviewed.
+`init` detects **Claude Code**, **Codex CLI**, and **Gemini CLI** and adds `lineagelens hook`
+to their settings without touching anything else. It also sets up git so provenance travels
+with your code:
+
+| Piece | What it does |
+|---|---|
+| `post-commit` hook | attaches the prompt, model and line ranges to the commit as a git note (`refs/notes/agent-trace`) |
+| `pre-push` hook | merges teammates' notes and pushes yours with every `git push`; never blocks a push |
+| `notes.rewriteRef` | keeps notes attached through `commit --amend` and `rebase` |
+| fetch refspec | `git fetch` / `git pull` bring teammates' notes down without overwriting yours |
+| `.github/workflows/lineagelens-pr-review.yml` | one PR comment: AI lines with links, model, prompt, review state, and a checklist for risky code |
+
+Run it again any time; it is idempotent.
 
 ```bash
-lineagelens blame src/auth.py          # reads refs/notes/agent-trace automatically
-lineagelens pr-review --base main      # local unreviewed-AI-code check
-lineagelens mark-reviewed HEAD         # mark AI lines on HEAD as human-reviewed
+lineagelens blame src/auth.py          # which AI wrote each line, with model and prompt
+lineagelens report                     # how much of the repo AI wrote, and what is unreviewed
+lineagelens pr-review --base main      # the PR comment, locally
+lineagelens mark-reviewed <commit>     # record a human review and share it with the team
 ```
+
+**PR review Action.** Already in a repo without `init`? Add the Action directly:
+
+```yaml
+# .github/workflows/lineagelens-pr-review.yml
+on: pull_request
+permissions: { contents: read, pull-requests: write }
+jobs:
+  provenance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: karnati-praveen/lineagelens/lineagelens-cli@v2
+        with:
+          fail-on-high-risk: "true"   # optional merge gate
+```
+
+Approving the PR, a `Reviewed-by:` commit trailer, or `lineagelens mark-reviewed` all
+count as review. Fork PRs, whose token can't comment, still get the full report in the
+job summary.
 
 ### Easy Mode — zero setup (IDE extension)
 

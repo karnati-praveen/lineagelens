@@ -29,7 +29,7 @@ LineageLens runs in one of two modes. The VS Code status bar item (bottom-right)
 
 ## Quick Start (1 minute — Hooks + Git Notes, or 5 minutes — Extension/Proxy)
 
-> **Fastest path:** Run `npx lineagelens-cli init` inside your repo to wire Claude Code, Codex CLI, and Gemini CLI hooks into `git notes` (`refs/notes/agent-trace`) and add a PR review GitHub Action — no Docker, proxy, or account needed.
+> **Fastest path:** Run `npm i -g https://github.com/karnati-praveen/lineagelens/releases/latest/download/lineagelens-cli.tgz` once, then `lineagelens init` inside your repo to wire Claude Code, Codex CLI, and Gemini CLI hooks into `git notes` (`refs/notes/agent-trace`) and add a PR review GitHub Action — no Docker, proxy, or account needed.
 
 > **Using an IDE (VS Code / Cursor / Windsurf)?** Start with Option A. The extension runs in Easy Mode immediately after install — no backend, no proxy, no API key. You can upgrade to Power Mode later without reinstalling anything.
 

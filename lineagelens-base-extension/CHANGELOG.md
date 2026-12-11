@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.0.0] - 2026-12-11
+
+### Fixed
+- The capture journal now survives a torn final line (crash mid-write) and replayed lines
+  (crash between journal append and snapshot). Unreadable lines are backed up to a
+  `.damaged-` file instead of discarding the whole store, and duplicate ids are dropped.
+
+### Changed
+- Capture hot path optimised; dead code removed. Property tests (fast-check) pin the
+  bug-history fixes and block-detection invariants.
+
 ## [1.3.9] - 2026-10-24
 
 ### Added

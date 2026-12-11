@@ -1,6 +1,59 @@
 ﻿# Change Log
 
-## [Unreleased] - 2026-10-24
+## [2.0.0] - 2026-12-11
+
+Provenance now lives in git itself. A one-minute `lineagelens init` replaces the
+"run a proxy and a server" first step for most users. The extension, proxy and
+backend remain for teams that want search, audit and governance on top.
+
+### Added
+- **`lineagelens init`** wires hooks into Claude Code, Codex CLI and Gemini CLI
+  (non-destructive and idempotent). It also installs git hooks:
+  - `post-commit` attaches prompt, model and line ranges to the commit as a git note
+    (`refs/notes/agent-trace`, Agent Trace JSONL).
+  - `pre-push` merges teammates' notes and pushes yours with every push.
+
+  It sets `notes.rewriteRef` so notes survive amend and rebase, and adds a fetch
+  refspec so `git pull` brings teammates' notes down.
+- **PR review GitHub Action** (`karnati-praveen/lineagelens/lineagelens-cli@v2`) posts one
+  comment per PR. The comment shows:
+  - AI-written lines, with links to the exact lines
+  - the model and prompt behind them
+  - which lines are still unreviewed
+  - a reviewer checklist with a concrete question per risk: auth, secrets, crypto, shell,
+    eval, SQL, disabled checks, CI and dependencies
+
+  Optional `fail-on-unreviewed` / `fail-on-high-risk` inputs turn it into a merge gate, and
+  the report also goes to the job summary, so fork PRs get it too.
+- **`lineagelens blame`, `report`, `pr-review`, `mark-reviewed`** read the merged local and
+  team notes. `mark-reviewed` works on a teammate's commit and shares the review mark
+  immediately.
+- **CLI release asset.** Install the CLI with
+  `npm i -g https://github.com/karnati-praveen/lineagelens/releases/latest/download/lineagelens-cli.tgz`.
+  The npm registry publish runs when an `NPM_TOKEN` secret is configured.
+- Property tests for bug-history fixes and implicit invariants across the CLI, extension,
+  proxy, backend and MCP. Formal proofs (Z3, CrossHair, model checking) cover the trust core.
+
+### Changed
+- CLI help leads with the everyday workflow; Docker commands for the self-hosted server are
+  tagged `[server]`.
+- Proxy, backend ingest/search and extension capture hot paths were optimised, with reproducible
+  benchmarks in-tree. Dead and duplicate code was removed.
+
+### Fixed
+- Git hooks no longer call an unpublished npm package (which failed with npm 404 on every commit
+  and attached nothing). They use the installed CLI by absolute path.
+- A plain `git fetch`/`git pull` no longer fails with "couldn't find remote ref
+  refs/notes/agent-trace" before anyone has pushed notes. Fetching no longer overwrites
+  unpushed local notes.
+- Extension capture journal survives torn or replayed lines instead of losing the store.
+- Proxy without `PROXY_CONNECT_TOKEN` on 0.0.0.0 disables only the CONNECT tunnel instead of
+  exiting.
+- Backend: trust-core commitment checks, duplicate Merkle leaves, webhook redirect SSRF,
+  constant-time token compare, workspace/invite/seat enforcement and signed bulk deletion
+  (see the commit history for each fix).
+
+## [1.3.9] - 2026-10-24
 
 ### Added
 - **Llama support, pinned by tests** — Llama served over any OpenAI-compatible endpoint (Llama API,

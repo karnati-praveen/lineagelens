@@ -19,7 +19,7 @@ In your repository **Settings → Secrets and variables → Actions**:
 |---|---|---|
 | [`lineagelens-pr-review.yml`](lineagelens-pr-review.yml) | *(none — uses `GITHUB_TOKEN` only)* | Reads `refs/notes/agent-trace` from git notes and comments on PRs with AI-generated lines, prompts, risk signals, and **unreviewed AI code** |
 
-Install it automatically along with agent hooks via `npx lineagelens-cli init`.
+It is a two-line workflow around the `karnati-praveen/lineagelens/lineagelens-cli@v2` Action. `lineagelens init` installs it for you along with the agent hooks. Fork PRs, whose token cannot comment, still get the report in the job summary.
 
 ## Templates (Plus / Max backend)
 
